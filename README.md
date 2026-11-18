@@ -15,10 +15,10 @@ other item.
 - You automatically receive one **Offhand Swap Button** the first time you
   spawn in a world with the addon installed.
 - You can craft more with **1 Stick + 1 Redstone** at a crafting table.
-- Select the item you want to swap, then switch to the Offhand Swap Button
-  and use/tap it (the normal "use item" action). It swaps whatever you were
-  just holding with whatever is in your off-hand slot, then switches you
-  back to that hotbar slot automatically.
+- Put it in a hotbar slot. Just tapping/selecting that slot (one tap on
+  touch, or its number key) instantly swaps whatever you were just holding
+  with whatever is in your off-hand, then snaps you right back to that
+  slot — the button itself is never actually equipped.
 
 ## Installing
 
