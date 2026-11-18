@@ -1,0 +1,9 @@
+{
+  "resource_pack_name": "offhand_swap",
+  "texture_name": "atlas.items",
+  "texture_data": {
+    "swaphand_swap_button": {
+      "textures": "textures/items/swap_button"
+    }
+  }
+}
