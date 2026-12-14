@@ -87,8 +87,8 @@ import java.text.DateFormat
 import java.util.Date
 
 @Composable
-fun ChatScreen(app: KilnApp, onOpenModels: () -> Unit) {
-    var selected by rememberSaveable { mutableStateOf<String?>(null) }
+fun ChatScreen(app: KilnApp, onOpenModels: () -> Unit, initial: String? = null) {
+    var selected by rememberSaveable { mutableStateOf(initial) }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         if (maxWidth >= 840.dp) {
             Row(Modifier.fillMaxSize()) {
@@ -247,7 +247,16 @@ private fun Conversation(app: KilnApp, id: String, onOpenModels: () -> Unit, onB
     var editing by remember { mutableStateOf<MessageEntity?>(null) }
     var showSystem by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
-    LaunchedEffect(thread.size, live?.text?.length) { if (thread.isNotEmpty()) listState.animateScrollToItem(thread.size) }
+    // Follow new text only while the user is already at the bottom; never fight their scrolling.
+    val atBottom by remember { androidx.compose.runtime.derivedStateOf {
+        val info = listState.layoutInfo
+        val last = info.visibleItemsInfo.lastOrNull()
+        last == null || (last.index >= info.totalItemsCount - 1 && last.offset + last.size <= info.viewportEndOffset + 400)
+    } }
+    LaunchedEffect(thread.size) { if (thread.isNotEmpty()) listState.scrollToItem(listState.layoutInfo.totalItemsCount.coerceAtLeast(1) - 1) }
+    LaunchedEffect(live?.text?.length) {
+        if (live != null && atBottom) { val n = listState.layoutInfo.totalItemsCount; if (n > 0) listState.scrollToItem(n - 1, Int.MAX_VALUE / 2) }
+    }
 
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { uri ->
         if (uri != null) scope.launch(Dispatchers.IO) {
@@ -342,7 +351,7 @@ private fun Conversation(app: KilnApp, id: String, onOpenModels: () -> Unit, onB
 private fun LiveItem(text: String, phase: String, location: ProcessingLocation) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text("Assistant", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (text.isNotEmpty()) MarkdownText(text)
+        if (text.isNotEmpty()) MarkdownText(text, streaming = true)
         LocationBadge(location, phase)
     }
 }
@@ -376,7 +385,7 @@ private fun MessageItem(app: KilnApp, c: ConversationEntity, m: MessageEntity, t
             Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
                 Text(content, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(12.dp))
             }
-        } else if (content.isNotEmpty()) MarkdownText(content)
+        } else if (content.isNotEmpty()) MarkdownText(content, streaming = liveText != null)
         m.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
         if (!isUser && m.location != null && liveText == null) {
             val loc = runCatching { ProcessingLocation.valueOf(m.location) }.getOrDefault(ProcessingLocation.Local)

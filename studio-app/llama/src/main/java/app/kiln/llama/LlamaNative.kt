@@ -11,6 +11,18 @@ fun interface TokenSink {
  */
 internal object LlamaNative {
     init {
+        // OpenMP worker threads otherwise busy-spin ~200 ms after every token,
+        // starving the UI thread. Inside a token ggml syncs on its own barriers,
+        // so sleeping immediately between tokens costs no speed.
+        runCatching { android.system.Os.setenv("KMP_BLOCKTIME", "0", true) }
+        // Hexagon NPU: FastRPC looks for the DSP-side libraries (libggml-htp-v*.so) here.
+        runCatching {
+            val dir = System.getProperty("kiln.nativeLibraryDir")
+            if (dir != null) {
+                android.system.Os.setenv("GGML_HEXAGON_LIBHTP_DIR", dir, true)
+                android.system.Os.setenv("ADSP_LIBRARY_PATH", "$dir;/vendor/dsp/cdsp;/vendor/lib/rfsa/adsp;/system/lib/rfsa/adsp;/dsp", true)
+            }
+        }
         System.loadLibrary("kiln_llama")
     }
 
@@ -27,7 +39,8 @@ internal object LlamaNative {
     external fun nativeInit(libDir: String): String
     external fun nativeDevices(): Array<String>
     external fun nativeLastError(): String
-    external fun nativeLoad(path: String, nCtx: Int, nThreads: Int, nBatch: Int, useMmap: Boolean, flashAttn: Int): Long
+    external fun nativeLoad(path: String, nCtx: Int, nThreads: Int, nBatch: Int, useMmap: Boolean, flashAttn: Int, device: String, nGpuLayers: Int): Long
+    external fun nativeOffload(): IntArray
     external fun nativeUnload(handle: Long)
     external fun nativeModelInfo(handle: Long): String
     external fun nativeApplyTemplate(handle: Long, roles: Array<ByteArray>, contents: Array<ByteArray>, addAssistant: Boolean): ByteArray?

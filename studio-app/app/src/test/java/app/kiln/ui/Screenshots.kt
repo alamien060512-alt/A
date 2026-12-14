@@ -1,0 +1,92 @@
+package app.kiln.ui
+
+import android.graphics.Bitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.performClick
+import androidx.test.core.app.ApplicationProvider
+import app.kiln.KilnApp
+import app.kiln.chat.LiveReply
+import app.kiln.core.chat.ProcessingLocation
+import app.kiln.core.settings.Settings
+import app.kiln.data.ConversationEntity
+import app.kiln.data.MessageEntity
+import app.kiln.ui.screens.ChatScreen
+import app.kiln.ui.theme.StudioTheme
+import kotlinx.coroutines.runBlocking
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+
+/** Renders real screens on the JVM and writes PNGs to build/screens for inspection. */
+abstract class ScreenshotBase {
+    // Robolectric keeps one JVM for both classes: close this test's database so the
+    // next test's fresh app instance never waits on the previous one's SQLite lock.
+    @org.junit.After fun closeDb() { ApplicationProvider.getApplicationContext<KilnApp>().db.close() }
+
+    @get:Rule val compose = createAndroidComposeRule<androidx.activity.ComponentActivity>()
+
+    protected fun save(name: String) {
+        compose.waitForIdle()
+        val view = compose.activity.window.decorView.rootView
+        val bmp = Bitmap.createBitmap(view.width.coerceAtLeast(1), view.height.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+        view.draw(android.graphics.Canvas(bmp))
+        val dir = File("build/screens").apply { mkdirs() }
+        File(dir, "$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    /** Opens the seeded chat; [theme] is "dark" or "light". */
+    protected fun openChat(theme: String, prefix: String) {
+        val app = ApplicationProvider.getApplicationContext<KilnApp>()
+        runBlocking {
+            app.settingsRepo.set(Settings.theme, theme)
+            val dao = app.db.chat()
+            dao.upsert(ConversationEntity("c1", "Explain coroutines", 1, 2, activeLeafId = "a1"))
+            dao.upsert(MessageEntity("u1", "c1", null, "user", "Explain Kotlin coroutines briefly", 10))
+            dao.upsert(MessageEntity("a1", "c1", "u1", "assistant", "**Coroutines** are lightweight threads.\n\n```kotlin\nlaunch { delay(100) }\n```\n- cheap\n- structured", 11,
+                location = "Local", modelLabel = "Qwen2.5 Coder 1.5B", generatedTokens = 42, tokensPerSecond = 11.5, finishReason = "endoftext"))
+        }
+        compose.setContent {
+            val s = app.settings.value
+            StudioTheme(s) { androidx.compose.material3.Surface { AppShell(app, s) } }
+        }
+        compose.waitUntil(30_000) { compose.onAllNodesWithText("Explain coroutines").fetchSemanticsNodes().isNotEmpty() }
+        save("$prefix-home")
+        // Same path a user takes on any screen size: Home > Recent chats > the chat.
+        compose.onNodeWithText("Explain coroutines").performClick()
+        compose.waitForIdle()
+        Thread.sleep(500); compose.waitForIdle()
+        save("$prefix-chat")
+        // A reply in the middle of streaming, injected exactly as ChatService publishes it.
+        val field = app.chat.javaClass.getDeclaredField("_live").apply { isAccessible = true }
+        @Suppress("UNCHECKED_CAST")
+        val live = field.get(app.chat) as kotlinx.coroutines.flow.MutableStateFlow<LiveReply?>
+        live.value = LiveReply("c1", "a2", "Streaming **reply** so far:\n\n```kotlin\nfun main() {\n    println(\"hi\")", ProcessingLocation.Local, "12.0 tok/s")
+        Thread.sleep(300); compose.waitForIdle()
+        save("$prefix-chat-streaming")
+        compose.onNodeWithText("Streaming", substring = true).assertExists()
+        live.value = null
+    }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w1280dp-h800dp-xhdpi")
+class ScreenshotWideTest : ScreenshotBase() {
+    @Test fun chat() = openChat("dark", "wide")
+}
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w420dp-h900dp-port-xhdpi")
+class ScreenshotNarrowTest : ScreenshotBase() {
+    @Test fun chat() = openChat("light", "narrow")
+}

@@ -4,7 +4,8 @@ public class LlamaNative {
     public native String nativeInit(String libDir);
     public native String[] nativeDevices();
     public native String nativeLastError();
-    public native long nativeLoad(String path, int nCtx, int nThreads, int nBatch, boolean useMmap, int flashAttn);
+    public native long nativeLoad(String path, int nCtx, int nThreads, int nBatch, boolean useMmap, int flashAttn, String device, int nGpuLayers);
+    public native int[] nativeOffload();
     public native void nativeUnload(long h);
     public native String nativeModelInfo(long h);
     public native byte[] nativeApplyTemplate(long h, byte[][] roles, byte[][] contents, boolean addAssistant);

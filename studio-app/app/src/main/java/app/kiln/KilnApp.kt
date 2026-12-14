@@ -10,7 +10,12 @@ import app.kiln.data.SettingsRepository
 import app.kiln.hardware.HardwareProbe
 import app.kiln.hardware.HardwareReport
 import app.kiln.inference.InferenceController
+import app.kiln.llama.EngineState
 import app.kiln.llama.LlamaEngine
+import app.kiln.models.TransferState
+import app.kiln.work.WorkService
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import app.kiln.models.ModelRepository
 import app.kiln.providers.OpenAiCompatibleClient
 import app.kiln.providers.ProviderRepository
@@ -57,6 +62,25 @@ class KilnApp : Application() {
         providers = ProviderRepository(db, SecretStore(this), OpenAiCompatibleClient { settings.value[Settings.requestTimeoutSeconds].toInt() })
         chat = ChatService(this, db, settings, inference, models, providers, scope)
         refreshHardware()
+        WorkService.follow(this, scope, currentWork)
+    }
+
+    /** What long-running work is in progress, as notification text; null when idle. */
+    val currentWork: StateFlow<String?> by lazy {
+        combine(chat.live, engine.state, models.transfers) { live, engine, transfers ->
+            when {
+                live != null -> if (live.phase.startsWith("Loading")) live.phase else "Writing a reply…"
+                engine is EngineState.Loading -> "Loading model…"
+                transfers.values.any { it is TransferState.Verifying } -> "Verifying a download…"
+                transfers.values.any { it is TransferState.Importing } -> "Importing a model…"
+                else -> null
+            }
+        }.distinctUntilChanged().stateIn(scope, SharingStarted.Eagerly, null)
+    }
+
+    fun stopAllWork() {
+        chat.stop()
+        engine.stop()
     }
 
     fun refreshHardware() = scope.launch(Dispatchers.IO) {

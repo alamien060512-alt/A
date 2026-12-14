@@ -27,6 +27,10 @@ data class LoadParams(
     val useMmap: Boolean = true,
     /** -1 auto, 0 off, 1 on (llama_flash_attn_type). */
     val flashAttention: Int = -1,
+    /** ggml device name to offload to (e.g. "GPUOpenCL", "HTP0"); empty = CPU only. */
+    val device: String = "",
+    /** Layers to offload to [device]; 999 = all that fit. Ignored on CPU. */
+    val gpuLayers: Int = 999,
 )
 
 data class SamplingParams(
@@ -41,7 +45,20 @@ data class SamplingParams(
     val stopSequences: List<String> = emptyList(),
 )
 
-data class BackendDevice(val name: String, val description: String, val type: String, val freeBytes: Long, val totalBytes: Long)
+data class BackendDevice(val name: String, val description: String, val type: String, val freeBytes: Long, val totalBytes: Long) {
+    val isCpu get() = type == "cpu"
+    /** What a person would call it. */
+    val kind: String get() = when {
+        isCpu -> "CPU"
+        name.startsWith("HTP") -> "NPU (Hexagon)"
+        name.contains("OpenCL", true) -> "GPU (OpenCL)"
+        name.contains("Vulkan", true) -> "GPU (Vulkan)"
+        type == "gpu" || type == "igpu" -> "GPU"
+        type == "accel" -> "Accelerator"
+        else -> "Device"
+    }
+    val label: String get() = "$kind · ${description.ifBlank { name }}"
+}
 
 data class RuntimeInfo(val systemInfo: String, val devices: List<BackendDevice>) {
     /** The ggml CPU variant line, e.g. "CPU : NEON = 1 | ARM_FMA = 1 | DOTPROD = 1 ...". */
@@ -58,8 +75,10 @@ data class LoadedModel(
     val context: Int,
     val hasChatTemplate: Boolean,
     val params: LoadParams,
-    /** Always "CPU" in this build: the GPU backends are not compiled in. */
+    /** Where the weights really are, from llama.cpp's own load report, e.g. "NPU (Hexagon) 29/29 layers" or "CPU". */
     val backend: String,
+    val offloadedLayers: Int = 0,
+    val totalLayers: Int = 0,
     val loadMillis: Long,
 )
 
@@ -100,13 +119,14 @@ class LlamaEngine(private val context: Context) {
     private val thread = Executors.newSingleThreadExecutor { r -> Thread(r, "kiln-llama").apply { priority = Thread.NORM_PRIORITY } }
     private val dispatcher = thread.asCoroutineDispatcher()
     private var handle = 0L
-    private var runtime: RuntimeInfo? = null
+    @Volatile private var runtime: RuntimeInfo? = null
 
     private val _state = MutableStateFlow<EngineState>(EngineState.Idle)
     val state: StateFlow<EngineState> = _state.asStateFlow()
 
     suspend fun runtimeInfo(): RuntimeInfo = withContext(dispatcher) {
         runtime ?: run {
+            System.setProperty("kiln.nativeLibraryDir", context.applicationInfo.nativeLibraryDir)
             val sys = LlamaNative.nativeInit(context.applicationInfo.nativeLibraryDir)
             val devs = LlamaNative.nativeDevices().map {
                 val p = it.split('\t')
@@ -116,19 +136,20 @@ class LlamaEngine(private val context: Context) {
         }
     }
 
-    suspend fun load(path: String, params: LoadParams): LoadedModel {
+    suspend fun load(path: String, params: LoadParams, note: String? = null): LoadedModel {
         runtimeInfo()
         return withContext(dispatcher) {
             if (handle != 0L) { LlamaNative.nativeUnload(handle); handle = 0L }
             _state.value = EngineState.Loading(path)
             val t0 = System.nanoTime()
-            val h = LlamaNative.nativeLoad(path, params.contextLength, params.threads, params.batchSize, params.useMmap, params.flashAttention)
+            val h = LlamaNative.nativeLoad(path, params.contextLength, params.threads, params.batchSize, params.useMmap, params.flashAttention, params.device, params.gpuLayers)
             if (h == 0L) {
                 val msg = LlamaNative.nativeLastError().trim().ifEmpty { "Model failed to load." }
                 _state.value = EngineState.Failed(msg)
                 throw LlamaException(msg)
             }
             handle = h
+            val offload = LlamaNative.nativeOffload()
             val info = LlamaNative.nativeModelInfo(h).lines().filter { '=' in it }.associate { it.substringBefore('=') to it.substringAfter('=') }
             val model = LoadedModel(
                 path = path,
@@ -139,11 +160,24 @@ class LlamaEngine(private val context: Context) {
                 context = info["ctx"]?.toIntOrNull() ?: params.contextLength,
                 hasChatTemplate = info["chat_template"] == "yes",
                 params = params,
-                backend = "CPU",
+                backend = backendLabel(params) + (note?.let { " — $it" } ?: ""),
+                offloadedLayers = offload[0],
+                totalLayers = offload[1],
                 loadMillis = (System.nanoTime() - t0) / 1_000_000,
             )
             _state.value = EngineState.Ready(model)
             model
+        }
+    }
+
+    private fun backendLabel(p: LoadParams): String {
+        if (p.device.isEmpty()) return "CPU"
+        val o = LlamaNative.nativeOffload()
+        val kind = runtime?.devices?.firstOrNull { it.name == p.device }?.kind ?: p.device
+        return when {
+            o[0] <= 0 -> "CPU (nothing offloaded to $kind)"
+            o[0] < o[1] -> "$kind ${o[0]}/${o[1]} layers + CPU"
+            else -> "$kind ${o[0]}/${o[1]} layers"
         }
     }
 
@@ -214,9 +248,9 @@ class LlamaEngine(private val context: Context) {
         awaitClose { if (job.isActive) stop() }
     }
 
+    /** Safe from any thread at any time, including while a model is unloading. */
     fun stop() {
-        val h = handle
-        if (h != 0L) LlamaNative.nativeRequestStop(h)
+        if (runtime != null) LlamaNative.nativeRequestStop(0)
     }
 
     suspend fun bench(promptTokens: Int = 256, genTokens: Int = 64): BenchResult = withContext(dispatcher) {

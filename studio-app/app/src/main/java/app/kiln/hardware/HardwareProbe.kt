@@ -61,7 +61,7 @@ class HardwareProbe(private val context: Context) {
         val vk = safe { vulkanVersion() }
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
         val mem = ActivityManager.MemoryInfo().also(am::getMemoryInfo)
-        val runtimeGpu = runtime?.devices?.firstOrNull { it.type == "gpu" || it.type == "igpu" }
+        val runtimeGpu = runtime?.devices?.firstOrNull { (it.type == "gpu" || it.type == "igpu") && !it.name.startsWith("HTP") }
 
         val caps = listOf(
             Capability(CapabilityKind.Cpu, cpuState(runtime, features)),
@@ -69,7 +69,7 @@ class HardwareProbe(private val context: Context) {
                 when {
                     gl?.first == null -> CapabilityState.NotDetected
                     runtimeGpu != null -> CapabilityState.Usable("${gl.first} via ${runtimeGpu.name}")
-                    else -> CapabilityState.DetectedUnsupported("${gl.first}. The bundled llama.cpp build has no GPU backend, so inference runs on the CPU.")
+                    else -> CapabilityState.DetectedUnsupported("${gl.first}. No llama.cpp GPU backend could start on it (OpenCL is not exposed to apps on this device, or this build is CPU-only).")
                 }
             }),
             Capability(CapabilityKind.Vulkan, probeState {
@@ -79,12 +79,12 @@ class HardwareProbe(private val context: Context) {
                     else -> CapabilityState.DetectedUnsupported("Vulkan $vk is reported by the device. Kiln's llama.cpp build does not include the Vulkan backend yet.")
                 }
             }),
-            Capability(CapabilityKind.OpenCl, probeState { openClState() }),
+            Capability(CapabilityKind.OpenCl, probeState { openClState(runtime) }),
             Capability(CapabilityKind.Nnapi, probeState {
                 if (Build.VERSION.SDK_INT >= 35) CapabilityState.DetectedUnsupported("NNAPI is deprecated from Android 15, and no bundled runtime uses it.")
                 else CapabilityState.DetectedUnsupported("NNAPI is present (Android ${Build.VERSION.RELEASE}), but no bundled runtime uses it for LLMs.")
             }),
-            Capability(CapabilityKind.QualcommQnn, probeState { qnnState() }),
+            Capability(CapabilityKind.QualcommQnn, probeState { qnnState(runtime) }),
             Capability(CapabilityKind.ThermalStatus, probeState { thermalState() }),
         )
 
@@ -118,11 +118,13 @@ class HardwareProbe(private val context: Context) {
         }
     }
 
-    private fun openClState(): CapabilityState {
+    private fun openClState(runtime: RuntimeInfo?): CapabilityState {
         val listed = publicLibraries().any { it.equals("libOpenCL.so", true) }
         val loads = runCatching { System.loadLibrary("OpenCL"); true }.getOrDefault(false)
+        val dev = runtime?.devices?.firstOrNull { it.name.contains("OpenCL", true) }
         return when {
-            loads -> CapabilityState.DetectedUnsupported("libOpenCL.so can be loaded by apps, but Kiln's llama.cpp build has no OpenCL backend yet.")
+            dev != null -> CapabilityState.Usable("llama.cpp OpenCL backend running on ${dev.description.ifBlank { dev.name }}.")
+            loads -> CapabilityState.DetectedUnsupported("libOpenCL.so loads, but llama.cpp's OpenCL backend did not accept this GPU (it supports Adreno 7xx/8xx with a recent driver).")
             listed -> CapabilityState.Unavailable("libOpenCL.so is listed as public but failed to load.")
             File("/vendor/lib64/libOpenCL.so").exists() || File("/system/vendor/lib64/libOpenCL.so").exists() ->
                 CapabilityState.Unavailable("libOpenCL.so exists but the vendor does not expose it to third-party apps.")
@@ -130,11 +132,13 @@ class HardwareProbe(private val context: Context) {
         }
     }
 
-    private fun qnnState(): CapabilityState {
+    private fun qnnState(runtime: RuntimeInfo?): CapabilityState {
         val qualcomm = Build.VERSION.SDK_INT >= 31 && Build.SOC_MANUFACTURER.equals("QTI", true)
         val dsp = runCatching { System.loadLibrary("cdsprpc"); true }.getOrDefault(false)
+        val htp = runtime?.devices?.filter { it.name.startsWith("HTP") }.orEmpty()
         return when {
-            dsp -> CapabilityState.DetectedUnsupported("Hexagon DSP/NPU interface (libcdsprpc) is reachable, but Kiln has no QNN runtime; NPU inference is not available.")
+            htp.isNotEmpty() -> CapabilityState.Usable("Hexagon NPU via llama.cpp's Hexagon backend: ${htp.joinToString { it.description.ifBlank { it.name } }}.")
+            dsp -> CapabilityState.DetectedUnsupported("The Hexagon interface (libcdsprpc) is reachable, but llama.cpp's Hexagon backend could not open an NPU session (unsigned NPU code may be blocked by this firmware, or the NPU is older than v73).")
             qualcomm -> CapabilityState.Unavailable("Qualcomm SoC reported, but the NPU interface library is not exposed to apps.")
             else -> CapabilityState.NotDetected
         }

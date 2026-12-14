@@ -41,10 +41,13 @@ class InferenceController(
 
     init {
         val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
-        _thermal.value = pm.currentThermalStatus
-        pm.addThermalStatusListener(context.mainExecutor) { status ->
-            _thermal.value = status
-            if (status >= PowerManager.THERMAL_STATUS_SEVERE && settings.value[Settings.pauseWhenHot]) engine.stop()
+        // The thermal service can be missing or fail; that must never crash the app.
+        runCatching { _thermal.value = pm.currentThermalStatus }
+        runCatching {
+            pm.addThermalStatusListener(context.mainExecutor) { status ->
+                _thermal.value = status
+                if (status >= PowerManager.THERMAL_STATUS_SEVERE && settings.value[Settings.pauseWhenHot]) engine.stop()
+            }
         }
         scope.launch {
             while (true) {
@@ -56,6 +59,8 @@ class InferenceController(
             }
         }
     }
+
+    private var refused: Pair<String, LoadParams>? = null
 
     fun touch() { lastUsed = System.currentTimeMillis() }
 
@@ -74,18 +79,43 @@ class InferenceController(
             batchSize = r.batch,
             useMmap = s[Settings.useMmap],
             flashAttention = s[Settings.flashAttention].toInt(),
-        )
+            device = resolveDevice(s[Settings.computeDevice]),
+            gpuLayers = s[Settings.gpuLayers],
+        ).let { p ->
+            // The NPU reads weights from its own buffers; llama.cpp recommends loading without mmap there.
+            if (p.device.startsWith("HTP")) p.copy(useMmap = false) else p
+        }
+    }
+
+    /** Devices llama.cpp registered at runtime that can hold model layers, best first (NPU, GPU). */
+    fun accelerators(): List<app.kiln.llama.BackendDevice> =
+        hardware.value?.runtime?.devices.orEmpty().filter { !it.isCpu && (it.name.startsWith("HTP") || it.type == "gpu" || it.type == "igpu") }
+            .sortedBy { if (it.name.startsWith("HTP")) 0 else 1 }
+
+    private fun resolveDevice(choice: String): String = when (choice) {
+        "cpu" -> ""
+        "auto" -> accelerators().firstOrNull()?.name.orEmpty()
+        else -> choice.takeIf { c -> accelerators().any { it.name == c } }.orEmpty()
     }
 
     /** Loads [model] unless it is already loaded with the same parameters. */
     suspend fun ensureLoaded(model: InstalledModel, availableRam: Long?): LoadedModel = lock.withLock {
         touch()
-        val params = loadParams()
+        val requested = loadParams()
+        // Once an accelerator refused this model, keep using the CPU for it until settings change.
+        val params = if (refused == model.file.absolutePath to requested) requested.copy(device = "") else requested
         engine.loaded?.let { if (it.path == model.file.absolutePath && it.params == params) return it }
         val info = model.info ?: throw LlamaException(model.error ?: "The model header could not be read.")
         val blocking = ModelCompatibility.check(info, model.bytes, params.contextLength, availableRam).filter { it.blocking }
         if (blocking.isNotEmpty()) throw LlamaException(blocking.joinToString(" ") { it.message })
-        engine.load(model.file.absolutePath, params)
+        try {
+            engine.load(model.file.absolutePath, params)
+        } catch (e: LlamaException) {
+            if (params.device.isEmpty()) throw e
+            // The accelerator refused this model. Run on the CPU and say why, in the backend label.
+            refused = model.file.absolutePath to params
+            engine.load(model.file.absolutePath, params.copy(device = ""), note = "${params.device} could not run this model: ${e.message?.take(160)}")
+        }
     }
 
     suspend fun unload() = lock.withLock { engine.unload() }

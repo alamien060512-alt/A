@@ -56,6 +56,22 @@ android {
     // Native libs are extracted to nativeLibraryDir so llama.cpp can pick the
     // best CPU variant at runtime with dlopen().
     packaging { jniLibs { useLegacyPackaging = true } }
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+            all {
+                // Robolectric's Android runtime jar is pre-fetched into build/robolectric-jars
+                // (see docs/TEST_REPORT.md) so tests run offline.
+                val jars = rootProject.layout.buildDirectory.dir("robolectric-jars").get().asFile
+                if (jars.exists()) {
+                    it.systemProperty("robolectric.offline", "true")
+                    it.systemProperty("robolectric.dependency.dir", jars.absolutePath)
+                }
+                it.maxHeapSize = "3g"
+                it.systemProperty("robolectric.pixelCopyRenderMode", "hardware")
+            }
+        }
+    }
 }
 
 dependencies {
@@ -78,5 +94,10 @@ dependencies {
     debugImplementation(libs.compose.ui.tooling)
     testImplementation(libs.junit)
     testImplementation(libs.orgjson)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.test.core)
+    testImplementation(platform(libs.compose.bom))
+    testImplementation(libs.compose.ui.test.junit4)
+    debugImplementation(libs.compose.ui.test.manifest)
     testImplementation(libs.kotlinx.coroutines.test)
 }

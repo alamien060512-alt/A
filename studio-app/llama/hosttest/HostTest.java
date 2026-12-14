@@ -42,10 +42,10 @@ public class HostTest {
             }
         }
 
-        long bad = n.nativeLoad(dir + "/models/does-not-exist.gguf", 512, 4, 256, true, -1);
+        long bad = n.nativeLoad(dir + "/models/does-not-exist.gguf", 512, 4, 256, true, -1, "", 0);
         check(bad == 0 && !n.nativeLastError().isEmpty(), "missing file fails cleanly: " + n.nativeLastError().trim());
 
-        long h = n.nativeLoad(dir + "/models/qwen05.gguf", 2048, 4, 256, true, -1);
+        long h = n.nativeLoad(dir + "/models/qwen05.gguf", 2048, 4, 256, true, -1, "", 0);
         check(h != 0, "load qwen2.5-0.5b");
         System.out.println(n.nativeModelInfo(h));
         check(n.nativeModelInfo(h).contains("chat_template=yes"), "model reports a chat template");
@@ -114,7 +114,7 @@ public class HostTest {
         n.nativeUnload(h);
 
         // Model without a chat template
-        long hs = n.nativeLoad(dir + "/models/stories260K.gguf", 256, 2, 64, false, -1);
+        long hs = n.nativeLoad(dir + "/models/stories260K.gguf", 256, 2, 64, false, -1, "", 0);
         check(hs != 0, "load stories260K without mmap");
         check(n.nativeApplyTemplate(hs, roles, contents, true) == null, "no template -> null (Kotlin falls back to ChatML)");
         String story = gen(n, hs, "Once upon a time", 30, 0, st, status);

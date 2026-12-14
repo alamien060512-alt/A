@@ -1,5 +1,7 @@
 package app.kiln.ui.screens
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.fillMaxWidth
 import app.kiln.KilnApp
 import app.kiln.core.chat.ProcessingMode
 import app.kiln.core.settings.Settings
@@ -68,7 +70,7 @@ private fun gib(bytes: Long) = String.format(Locale.US, "%.1f GiB", bytes / 1_07
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun HomeScreen(app: KilnApp, onNavigate: (Destination) -> Unit) {
+fun HomeScreen(app: KilnApp, onNavigate: (Destination) -> Unit, onOpenChat: (String) -> Unit = { onNavigate(Destination.Chat) }) {
     val engine by app.engine.state.collectAsState()
     val installed by app.models.installed.collectAsState()
     val hw by app.hardware.collectAsState()
@@ -135,7 +137,11 @@ fun HomeScreen(app: KilnApp, onNavigate: (Destination) -> Unit) {
 
             Panel("Recent chats", cardMod, trailing = { TextButton(onClick = { onNavigate(Destination.Chat) }) { Text("Open") } }) {
                 if (recent.isEmpty()) EmptyNote("No chats yet.")
-                recent.take(5).forEach { FactRow(it.title.take(40), java.text.DateFormat.getDateInstance(java.text.DateFormat.SHORT).format(java.util.Date(it.updatedAt))) }
+                recent.take(5).forEach { c ->
+                    androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().clickable { onOpenChat(c.id) }) {
+                        FactRow(c.title.take(40), java.text.DateFormat.getDateInstance(java.text.DateFormat.SHORT).format(java.util.Date(c.updatedAt)))
+                    }
+                }
             }
 
             Panel("Active tasks", cardMod) {

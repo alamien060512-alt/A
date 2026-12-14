@@ -145,10 +145,16 @@ class ChatService(
 
         val text = StringBuilder()
         var lastSave = 0L
+        var lastEmit = 0L
+        var lastPhase = ""
         suspend fun progress(phase: String) {
-            _live.value = LiveReply(conversationId, replyId, text.toString(), location, phase)
             val now = System.currentTimeMillis()
-            if (now - lastSave > 750) { lastSave = now; dao.upsert(base.copy(content = text.toString(), finishReason = "interrupted")) }
+            // At most ~12 UI updates a second: re-rendering on every token made long replies freeze the screen.
+            if (now - lastEmit >= 80 || phase != lastPhase) {
+                lastEmit = now; lastPhase = phase
+                _live.value = LiveReply(conversationId, replyId, text.toString(), location, phase)
+            }
+            if (now - lastSave > 1500) { lastSave = now; dao.upsert(base.copy(content = text.toString(), finishReason = "interrupted")) }
         }
 
         try {
@@ -160,7 +166,7 @@ class ChatService(
                 _live.value = LiveReply(conversationId, replyId, "", location, "Loading ${model.name}…")
                 inference.busy = true
                 val loaded = inference.ensureLoaded(model, availableRam())
-                base = base.copy(modelLabel = model.name)
+                base = base.copy(modelLabel = "${model.name} · ${loaded.backend.substringBefore(" — ").substringBefore(" (")}")
                 val maxTokens = s[Settings.maxTokens].toInt()
                 val budget = loaded.context - maxTokens.coerceAtMost(loaded.context / 2)
                 val fit = ContextWindow.fit(prompt, budget) { inferenceCount(it) }
@@ -174,7 +180,7 @@ class ChatService(
                 progress(if (fit.droppedTurns > 0) "Reading prompt (${fit.droppedTurns} oldest messages left out to fit)…" else "Reading prompt…")
                 inference.engine.generate(fit.messages, sampling).collect { ev ->
                     when (ev) {
-                        is GenerationEvent.Text -> { text.append(ev.text); progress("Generating on device (CPU)") }
+                        is GenerationEvent.Text -> { text.append(ev.text); progress("Generating on device (${loaded.backend.substringBefore(" — ")})") }
                         is GenerationEvent.Finished -> {
                             val reason = when (ev.reason) {
                                 FinishReason.Stopped -> if (inference.tooHot) "thermal" else "stopped"

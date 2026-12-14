@@ -26,6 +26,11 @@ namespace {
 
 std::string g_last_error;
 bool g_initialized = false;
+// Global, not per session: stop() may race with unload() on another thread,
+// and must never touch freed memory.
+std::atomic<bool> g_abort{false};
+int g_offloaded = 0;
+int g_offloadable = 0;
 
 struct Session {
     llama_model * model = nullptr;
@@ -33,7 +38,6 @@ struct Session {
     const llama_vocab * vocab = nullptr;
     llama_batch_ext * batch = nullptr;
     std::vector<llama_token> cached;  // tokens currently held in KV sequence 0
-    std::atomic<bool> abort{false};
     int n_ctx = 0;
     int n_batch = 0;
 };
@@ -47,7 +51,7 @@ constexpr int ST_ERR_TOKENIZE = -1;
 constexpr int ST_ERR_PROMPT_TOO_LONG = -2;
 constexpr int ST_ERR_DECODE = -3;
 
-bool abort_cb(void * data) { return static_cast<Session *>(data)->abort.load(); }
+bool abort_cb(void *) { return g_abort.load(); }
 
 void log_cb(ggml_log_level level, const char * text, void *) {
     int prio = ANDROID_LOG_DEBUG;
@@ -56,6 +60,12 @@ void log_cb(ggml_log_level level, const char * text, void *) {
     else if (level == GGML_LOG_LEVEL_INFO) prio = ANDROID_LOG_INFO;
     __android_log_print(prio, TAG, "%s", text);
     if (level == GGML_LOG_LEVEL_ERROR) g_last_error = text;
+    // Truthful backend reporting: remember exactly how many layers llama.cpp put on the accelerator.
+    if (text) {
+        const char * p = strstr(text, "offloaded ");
+        int a = 0, b = 0;
+        if (p && sscanf(p, "offloaded %d/%d layers", &a, &b) == 2) { g_offloaded = a; g_offloadable = b; }
+    }
 }
 
 std::string from_bytes(JNIEnv * env, jbyteArray arr) {
@@ -159,6 +169,15 @@ Java_app_kiln_llama_LlamaNative_nativeDevices(JNIEnv * env, jobject) {
     return out;
 }
 
+// [offloaded layers, offloadable layers] reported by llama.cpp for the last load.
+JNIEXPORT jintArray JNICALL
+Java_app_kiln_llama_LlamaNative_nativeOffload(JNIEnv * env, jobject) {
+    jint v[2] = { g_offloaded, g_offloadable };
+    jintArray out = env->NewIntArray(2);
+    env->SetIntArrayRegion(out, 0, 2, v);
+    return out;
+}
+
 JNIEXPORT jstring JNICALL
 Java_app_kiln_llama_LlamaNative_nativeLastError(JNIEnv * env, jobject) {
     return env->NewStringUTF(g_last_error.c_str());
@@ -166,13 +185,31 @@ Java_app_kiln_llama_LlamaNative_nativeLastError(JNIEnv * env, jobject) {
 
 JNIEXPORT jlong JNICALL
 Java_app_kiln_llama_LlamaNative_nativeLoad(JNIEnv * env, jobject, jstring path, jint nCtx, jint nThreads,
-                                           jint nBatch, jboolean useMmap, jint flashAttn) {
+                                           jint nBatch, jboolean useMmap, jint flashAttn,
+                                           jstring deviceName, jint nGpuLayers) {
     g_last_error.clear();
+    g_offloaded = 0;
+    g_offloadable = 0;
     std::string p = jstr(env, path);
+    std::string want = jstr(env, deviceName);
 
     llama_model_params mp = llama_model_default_params();
-    mp.n_gpu_layers = 0;  // this build ships the CPU backend only
     mp.load_mode = useMmap ? LLAMA_LOAD_MODE_MMAP : LLAMA_LOAD_MODE_NONE;
+    // Exactly the device the user chose, or none (CPU). Never "all available".
+    std::vector<ggml_backend_dev_t> devs;
+    if (!want.empty()) {
+        ggml_backend_dev_t d = ggml_backend_dev_by_name(want.c_str());
+        if (!d) {
+            g_last_error = "compute device '" + want + "' is not available in this runtime";
+            return 0;
+        }
+        devs.push_back(d);
+        mp.n_gpu_layers = nGpuLayers;
+    } else {
+        mp.n_gpu_layers = 0;
+    }
+    devs.push_back(nullptr);
+    mp.devices = devs.data();
 
     llama_model * model = llama_model_load_from_file(p.c_str(), mp);
     if (!model) {
@@ -205,7 +242,8 @@ Java_app_kiln_llama_LlamaNative_nativeLoad(JNIEnv * env, jobject, jstring path, 
     s->n_ctx = static_cast<int>(llama_n_ctx(s->ctx));
     s->n_batch = nBatch;
     s->batch = llama_batch_ext_init(s->ctx);
-    LOGI("loaded %s n_ctx=%d threads=%d", p.c_str(), s->n_ctx, nThreads);
+    LOGI("loaded %s n_ctx=%d threads=%d device=%s offloaded=%d/%d", p.c_str(), s->n_ctx, nThreads,
+         want.empty() ? "CPU" : want.c_str(), g_offloaded, g_offloadable);
     return reinterpret_cast<jlong>(s);
 }
 
@@ -272,8 +310,8 @@ Java_app_kiln_llama_LlamaNative_nativeCountTokens(JNIEnv * env, jobject, jlong h
 }
 
 JNIEXPORT void JNICALL
-Java_app_kiln_llama_LlamaNative_nativeRequestStop(JNIEnv *, jobject, jlong h) {
-    if (h) S(h)->abort.store(true);
+Java_app_kiln_llama_LlamaNative_nativeRequestStop(JNIEnv *, jobject, jlong) {
+    g_abort.store(true);
 }
 
 // Generates a completion for `prompt`, reusing whatever prefix of it is
@@ -286,7 +324,7 @@ Java_app_kiln_llama_LlamaNative_nativeGenerate(JNIEnv * env, jobject, jlong h, j
                                                jfloat repeatPenalty, jint repeatLastN, jint seed,
                                                jint maxTokens, jobject sink, jlongArray statsOut) {
     Session * s = S(h);
-    s->abort.store(false);
+    g_abort.store(false);
     std::string prompt = from_bytes(env, promptBytes);
 
     int n = -llama_tokenize(s->vocab, prompt.c_str(), static_cast<int32_t>(prompt.size()), nullptr, 0, true, true);
@@ -336,7 +374,7 @@ Java_app_kiln_llama_LlamaNative_nativeGenerate(JNIEnv * env, jobject, jlong h, j
     int generated = 0;
     int status = ST_MAX_TOKENS;
     while (generated < maxTokens) {
-        if (s->abort.load()) { status = ST_STOPPED; break; }
+        if (g_abort.load()) { status = ST_STOPPED; break; }
         llama_token t = llama_sampler_sample(smpl, s->ctx, -1);
         if (llama_vocab_is_eog(s->vocab, t)) { status = ST_OK; break; }
         ++generated;
@@ -376,7 +414,7 @@ Java_app_kiln_llama_LlamaNative_nativeGenerate(JNIEnv * env, jobject, jlong h, j
 JNIEXPORT jint JNICALL
 Java_app_kiln_llama_LlamaNative_nativeBench(JNIEnv * env, jobject, jlong h, jint pp, jint tg, jlongArray out) {
     Session * s = S(h);
-    s->abort.store(false);
+    g_abort.store(false);
     llama_memory_t mem = llama_get_memory(s->ctx);
     llama_memory_clear(mem, true);
     s->cached.clear();

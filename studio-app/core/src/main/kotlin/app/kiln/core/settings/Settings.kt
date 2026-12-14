@@ -126,6 +126,21 @@ object Settings {
     )
 
     // --- Hardware: shown only for capabilities detected as usable ---
+    /**
+     * "auto": the best accelerator llama.cpp registered (NPU, then GPU), else CPU.
+     * "cpu": CPU only. Anything else: a ggml device name such as "HTP0" or "GPUOpenCL".
+     * The Settings screen lists only devices the runtime actually registered.
+     */
+    val computeDevice = TextSetting(
+        "hardware.device", "Compute device",
+        "Where the model runs. Only devices that llama.cpp could actually start are listed.",
+        SettingsSection.Hardware, default = "auto", requires = CapabilityKind.Cpu, maxLength = 64,
+    )
+    val gpuLayers = IntRangeSetting(
+        "hardware.gpu_layers", "Layers on the accelerator",
+        "How many of the model's layers run on the GPU/NPU; the rest run on the CPU. 999 means all.",
+        SettingsSection.Hardware, range = 0..999, default = 999, requires = CapabilityKind.Gpu,
+    )
 
     val profile = ChoiceSetting(
         "hardware.profile", "Resource profile",
@@ -197,7 +212,7 @@ object Settings {
     val all: List<SettingDefinition<*>> = listOf(
         theme, accent, density, textScale, reduceMotion, sidebarCollapsed, startDestination,
         contextLength, storageQuotaGb, temperature, topP, topK, minP, repeatPenalty, maxTokens, seed, stopSequences, systemPrompt,
-        profile, threads, batchSize, useMmap, flashAttention, idleUnloadMinutes, pauseWhenHot,
+        computeDevice, gpuLayers, profile, threads, batchSize, useMmap, flashAttention, idleUnloadMinutes, pauseWhenHot,
         processingMode, requestTimeoutSeconds, keepHistory,
     )
 
@@ -208,7 +223,9 @@ object Settings {
 
     /** Settings for [section] that should be visible given the usable capabilities. */
     fun visible(section: SettingsSection, usable: Set<CapabilityKind>): List<SettingDefinition<*>> =
-        all.filter { it.section == section && (it.requires == null || it.requires in usable) }
+        all.filter { it.section == section && (it.requires == null || it.requires in usable ||
+            // Layer offload applies to any accelerator llama.cpp can use, GPU or NPU.
+            (it === gpuLayers && (CapabilityKind.OpenCl in usable || CapabilityKind.QualcommQnn in usable || CapabilityKind.Vulkan in usable))) }
 }
 
 /** An immutable snapshot of stored settings, read with typed accessors. */

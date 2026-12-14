@@ -54,6 +54,7 @@ import app.kiln.data.SettingsRepository
 import app.kiln.ui.theme.LocalSpacing
 import app.kiln.ui.theme.MonoStyle
 import app.kiln.core.feature.FeatureMatrix
+import app.kiln.core.settings.ChoiceOption
 import app.kiln.core.settings.ChoiceSetting
 import app.kiln.core.settings.IntRangeSetting
 import app.kiln.core.settings.SettingDefinition
@@ -167,8 +168,22 @@ private fun SectionBody(
         Text(section.description, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         HorizontalDivider(Modifier.padding(vertical = s.sm), color = MaterialTheme.colorScheme.outlineVariant)
 
+        val hwReport by app.hardware.collectAsState()
         defs.forEach { def ->
-            SettingRow(def, settings, repository)
+            if (def === Settings.computeDevice) {
+                // Built from the devices llama.cpp registered at runtime, never from a fixed list.
+                val accels = remember(hwReport) { app.inference.accelerators() }
+                val best = accels.firstOrNull()
+                val picker = ChoiceSetting(
+                    def.key, def.title,
+                    if (accels.isEmpty()) "Only the CPU is usable by llama.cpp on this device." else def.description,
+                    def.section,
+                    listOf(ChoiceOption("auto", "Auto (${best?.kind ?: "CPU"})"), ChoiceOption("cpu", "CPU")) +
+                        accels.map { ChoiceOption(it.name, it.label) },
+                    default = "auto",
+                )
+                SettingRow(picker, settings, repository)
+            } else SettingRow(def, settings, repository)
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         }
 

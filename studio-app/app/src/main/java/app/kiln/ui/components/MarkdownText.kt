@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -43,9 +44,9 @@ import app.kiln.core.text.MdSpan
 import app.kiln.ui.theme.MonoStyle
 
 @Composable
-fun MarkdownText(text: String, modifier: Modifier = Modifier) {
+fun MarkdownText(text: String, modifier: Modifier = Modifier, streaming: Boolean = false) {
     val blocks = remember(text) { Markdown.parse(text) }
-    SelectionContainer(modifier) {
+    val content: @Composable () -> Unit = {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             for (b in blocks) when (b) {
                 is MdBlock.Heading -> Text(inline(b.text), style = when (b.level) {
@@ -58,11 +59,13 @@ fun MarkdownText(text: String, modifier: Modifier = Modifier) {
                 }
                 is MdBlock.Quote -> Text(inline(b.text), style = MaterialTheme.typography.bodyLarge.copy(fontStyle = FontStyle.Italic),
                     color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 12.dp))
-                is MdBlock.Code -> CodeBlock(b.language, b.code)
+                is MdBlock.Code -> CodeBlock(b.language, b.code, highlightCode = !streaming)
                 MdBlock.Rule -> HorizontalDivider()
             }
         }
     }
+    // Selection handling is costly while text changes 12 times a second; enable it once the reply is done.
+    if (streaming) Box(modifier) { content() } else SelectionContainer(modifier) { content() }
 }
 
 @Composable
@@ -108,10 +111,13 @@ fun highlight(code: String, kw: Color, str: Color, comment: Color, num: Color): 
 }
 
 @Composable
-fun CodeBlock(language: String, code: String) {
+fun CodeBlock(language: String, code: String, highlightCode: Boolean = true) {
     val clipboard = LocalClipboardManager.current
     val c = MaterialTheme.colorScheme
-    val highlighted = remember(code, c.primary) { highlight(code, c.primary, Color(0xFF8FBF7F), c.onSurfaceVariant, Color(0xFFD7A65F)) }
+    // Highlighting is skipped while a reply streams (it is redone once, when the reply ends).
+    val highlighted = remember(code, c.primary, highlightCode) {
+        if (highlightCode) highlight(code, c.primary, Color(0xFF8FBF7F), c.onSurfaceVariant, Color(0xFFD7A65F)) else AnnotatedString(code)
+    }
     Surface(shape = RoundedCornerShape(8.dp), color = c.surfaceContainer, border = BorderStroke(1.dp, c.outlineVariant), modifier = Modifier.fillMaxWidth()) {
         Column {
             Row(Modifier.fillMaxWidth().background(c.surfaceContainerHigh).padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {

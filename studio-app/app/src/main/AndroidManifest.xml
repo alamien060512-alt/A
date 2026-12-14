@@ -5,6 +5,11 @@
          INTERNET: model downloads the user starts, and LAN/cloud providers the
          user configures and enables. Nothing is sent otherwise. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Keep generation/model loading alive while Kiln is off screen (WorkService). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <application
         android:name=".KilnApp"
@@ -19,6 +24,13 @@
              tell "not exposed to apps" apart from "absent". Not required to run. -->
         <uses-native-library android:name="libOpenCL.so" android:required="false" />
         <uses-native-library android:name="libcdsprpc.so" android:required="false" />
+        <service
+            android:name=".work.WorkService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="On-device language model inference the user started; runs until the reply ends or the user taps Stop." />
+        </service>
         <activity
             android:name=".MainActivity"
             android:exported="true"

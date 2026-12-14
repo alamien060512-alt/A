@@ -115,13 +115,14 @@ fun AppShell(app: KilnApp, settings: SettingsSnapshot) {
     var route by rememberSaveable { mutableStateOf(settings[Settings.startDestination]) }
     val current = Destination.fromRoute(route) ?: Destination.Home
     val navigate: (Destination) -> Unit = { route = it.route }
+    var openChat by rememberSaveable { mutableStateOf<String?>(null) }
 
     BackHandler(enabled = current != Destination.Home) { navigate(Destination.Home) }
 
     val content: @Composable () -> Unit = {
         when (current) {
-            Destination.Home -> HomeScreen(app, onNavigate = navigate)
-            Destination.Chat -> ChatScreen(app, onOpenModels = { navigate(Destination.ModelLibrary) })
+            Destination.Home -> HomeScreen(app, onNavigate = navigate, onOpenChat = { openChat = it; navigate(Destination.Chat) })
+            Destination.Chat -> ChatScreen(app, onOpenModels = { navigate(Destination.ModelLibrary) }, initial = openChat.also { openChat = null })
             Destination.ModelLibrary -> ModelLibraryScreen(app)
             Destination.ModelManager -> ModelManagerScreen(app)
             Destination.Usage -> PerformanceScreen(app)

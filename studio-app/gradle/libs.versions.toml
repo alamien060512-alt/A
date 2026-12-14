@@ -36,6 +36,11 @@ room-compiler = { module = "androidx.room:room-compiler", version.ref = "room" }
 orgjson = { module = "org.json:json", version = "20240303" }
 kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
 
+robolectric = { module = "org.robolectric:robolectric", version = "4.14.1" }
+compose-ui-test-junit4 = { module = "androidx.compose.ui:ui-test-junit4" }
+compose-ui-test-manifest = { module = "androidx.compose.ui:ui-test-manifest" }
+androidx-test-core = { module = "androidx.test:core", version = "1.6.1" }
+
 [plugins]
 ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
 android-application = { id = "com.android.application", version.ref = "agp" }
