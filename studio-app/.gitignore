@@ -9,3 +9,6 @@ captures/
 *.aab
 *.keystore
 *.jks
+keystore.properties
+dist/
+.cxx/

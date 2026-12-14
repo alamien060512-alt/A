@@ -31,7 +31,7 @@ val sdkFromLocal = localProps.takeIf { it.exists() }
     ?.trim()
 val sdkDir = sdkFromLocal ?: System.getenv("ANDROID_HOME") ?: System.getenv("ANDROID_SDK_ROOT")
 if (sdkDir != null && file(sdkDir).exists()) {
-    include(":app")
+    include(":app", ":llama")
 } else {
     logger.lifecycle("Android SDK not found: building :core only. Set ANDROID_HOME or sdk.dir in local.properties to build :app.")
 }

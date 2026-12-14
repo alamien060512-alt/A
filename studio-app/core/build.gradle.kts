@@ -19,12 +19,12 @@ val generateBrand by tasks.registering {
     outputs.dir(brandDir)
     doLast {
         val escaped = appName.replace("\\", "\\\\").replace("\"", "\\\"").replace("$", "\\$")
-        val out = brandDir.get().file("dev/localstudio/core/AppBrand.kt").asFile
+        val out = brandDir.get().file("app/kiln/core/AppBrand.kt").asFile
         out.parentFile.mkdirs()
         out.writeText(
             """
             |// Generated from gradle.properties (studio.appName). Do not edit.
-            |package dev.localstudio.core
+            |package app.kiln.core
             |
             |object AppBrand {
             |    const val NAME: String = "$escaped"
@@ -34,6 +34,39 @@ val generateBrand by tasks.registering {
     }
 }
 sourceSets["main"].kotlin.srcDir(generateBrand)
+
+// Generate the list of model architectures the pinned llama.cpp supports,
+// straight from its source, so the compatibility registry cannot drift.
+val llamaDir = rootProject.layout.projectDirectory.dir("third_party/llama.cpp")
+val llamaTag = providers.gradleProperty("studio.llamaTag").get()
+val runtimeDir = layout.buildDirectory.dir("generated/runtime/kotlin")
+val generateRuntimeInfo by tasks.registering {
+    val archFile = llamaDir.file("src/llama-arch.cpp")
+    inputs.file(archFile)
+    inputs.property("tag", llamaTag)
+    outputs.dir(runtimeDir)
+    doLast {
+        val src = archFile.asFile.readText()
+        val block = src.substringAfter("LLM_ARCH_NAMES = {").substringBefore("};")
+        val names = Regex("""\{\s*LLM_ARCH_\w+\s*,\s*"([^"]+)"\s*\}""").findAll(block)
+            .map { it.groupValues[1] }.filter { it != "(unknown)" }.toSortedSet()
+        check(names.size > 20) { "Could not parse architectures from llama-arch.cpp" }
+        val out = runtimeDir.get().file("app/kiln/core/LlamaRuntime.kt").asFile
+        out.parentFile.mkdirs()
+        out.writeText(buildString {
+            appendLine("// Generated from third_party/llama.cpp/src/llama-arch.cpp. Do not edit.")
+            appendLine("package app.kiln.core")
+            appendLine()
+            appendLine("object LlamaRuntime {")
+            appendLine("    const val VERSION: String = \"llama.cpp $llamaTag\"")
+            appendLine("    val ARCHITECTURES: Set<String> = setOf(")
+            names.forEach { appendLine("        \"$it\",") }
+            appendLine("    )")
+            appendLine("}")
+        })
+    }
+}
+sourceSets["main"].kotlin.srcDir(generateRuntimeInfo)
 
 dependencies {
     implementation(libs.kotlinx.coroutines.core)

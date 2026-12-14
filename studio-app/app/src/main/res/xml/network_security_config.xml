@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Cleartext HTTP is permitted at the OS level only so that LAN inference
+     servers (llama-server, Ollama, LM Studio) work. Kiln's own code refuses
+     http:// for any host that is not a local-network address
+     (ProviderRules.checkBaseUrl), and cloud providers must use HTTPS. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

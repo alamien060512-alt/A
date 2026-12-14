@@ -1,0 +1,4 @@
+[submodule "studio-app/third_party/llama.cpp"]
+	path = studio-app/third_party/llama.cpp
+	url = https://github.com/ggml-org/llama.cpp
+	branch = master

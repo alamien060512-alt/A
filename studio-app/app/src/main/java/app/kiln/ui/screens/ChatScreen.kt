@@ -1,0 +1,405 @@
+package app.kiln.ui.screens
+
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.Send
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.ChevronLeft
+import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.FileUpload
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Stop
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import app.kiln.KilnApp
+import app.kiln.chat.ChatExport
+import app.kiln.core.chat.MessageTree
+import app.kiln.core.chat.ProcessingLocation
+import app.kiln.core.chat.ProcessingMode
+import app.kiln.core.settings.Settings
+import app.kiln.data.ConversationEntity
+import app.kiln.data.MessageEntity
+import app.kiln.ui.components.MarkdownText
+import app.kiln.ui.theme.LocalSpacing
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.text.DateFormat
+import java.util.Date
+
+@Composable
+fun ChatScreen(app: KilnApp, onOpenModels: () -> Unit) {
+    var selected by rememberSaveable { mutableStateOf<String?>(null) }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        if (maxWidth >= 840.dp) {
+            Row(Modifier.fillMaxSize()) {
+                ConversationList(app, selected, Modifier.width(300.dp).fillMaxHeight()) { selected = it }
+                VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Box(Modifier.weight(1f).fillMaxHeight()) {
+                    val id = selected
+                    if (id == null) EmptyChat(app, onOpenModels) { selected = it } else Conversation(app, id, onOpenModels, onBack = null)
+                }
+            }
+        } else {
+            val id = selected
+            if (id == null) ConversationList(app, null, Modifier.fillMaxSize()) { selected = it }
+            else Conversation(app, id, onOpenModels, onBack = { selected = null })
+        }
+    }
+}
+
+@Composable
+private fun EmptyChat(app: KilnApp, onOpenModels: () -> Unit, onCreated: (String) -> Unit) {
+    val scope = rememberCoroutineScope()
+    val installed by app.models.installed.collectAsState()
+    Column(Modifier.fillMaxSize().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)) {
+        Text("Start a conversation", style = MaterialTheme.typography.titleLarge)
+        if (installed.isEmpty()) {
+            EmptyNote("No local model is installed yet. Download one to chat fully offline.")
+            OutlinedButton(onClick = onOpenModels) { Text("Open Model Library") }
+        }
+        OutlinedButton(onClick = { scope.launch { onCreated(app.chat.newConversation(installed.firstOrNull()?.ref)) } }) { Text("New chat") }
+    }
+}
+
+@Composable
+private fun ConversationList(app: KilnApp, selected: String?, modifier: Modifier, onSelect: (String) -> Unit) {
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    var query by rememberSaveable { mutableStateOf("") }
+    val list by remember(query) { if (query.isBlank()) app.db.chat().conversations() else app.db.chat().search(query.trim()) }.collectAsState(emptyList())
+    val installed by app.models.installed.collectAsState()
+    var importError by remember { mutableStateOf<String?>(null) }
+    val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) scope.launch {
+            runCatching {
+                val text = withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)?.use { s -> s.readBytes().also { require(it.size < 50_000_000) { "File too large." } } }
+                } ?: error("Could not open file.")
+                val (c, m) = ChatExport.fromJson(String(text))
+                app.db.chat().importConversation(c, m)
+                onSelect(c.id)
+            }.onFailure { importError = it.message }
+        }
+    }
+    importError?.let { AlertDialog(onDismissRequest = { importError = null }, confirmButton = { TextButton({ importError = null }) { Text("OK") } }, title = { Text("Import failed") }, text = { Text(it) }) }
+
+    Column(modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Chats", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            IconButton(onClick = { importer.launch(arrayOf("application/json")) }) { Icon(Icons.Outlined.FileUpload, "Import chat") }
+            FilledIconButton(onClick = { scope.launch { onSelect(app.chat.newConversation(installed.firstOrNull()?.ref)) } }) { Icon(Icons.Outlined.Add, "New chat") }
+        }
+        OutlinedTextField(query, { query = it }, placeholder = { Text("Search chats") }, leadingIcon = { Icon(Icons.Outlined.Search, null) },
+            singleLine = true, modifier = Modifier.fillMaxWidth())
+        if (list.isEmpty()) EmptyNote(if (query.isBlank()) "No chats yet." else "No chats match.")
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            val grouped = list.groupBy { it.folder }
+            grouped.toSortedMap().forEach { (folder, items) ->
+                if (folder.isNotEmpty()) item(key = "f:$folder") {
+                    Text(folder.uppercase(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 10.dp, start = 8.dp))
+                }
+                items(items, key = { it.id }) { c -> ConversationRow(app, c, c.id == selected, onSelect) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConversationRow(app: KilnApp, c: ConversationEntity, selected: Boolean, onSelect: (String) -> Unit) {
+    val scope = rememberCoroutineScope()
+    var menu by remember { mutableStateOf(false) }
+    var edit by remember { mutableStateOf<String?>(null) }
+    val bg = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface
+    Surface(color = bg, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth().clickable { onSelect(c.id) }) {
+        Row(Modifier.padding(start = 10.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (c.pinned) Icon(Icons.Outlined.PushPin, "Pinned", Modifier.size(14.dp).padding(end = 2.dp), tint = MaterialTheme.colorScheme.primary)
+            Column(Modifier.weight(1f)) {
+                Text(c.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                val sub = listOfNotNull(DateFormat.getDateInstance(DateFormat.SHORT).format(Date(c.updatedAt)), c.tags.takeIf { it.isNotBlank() }).joinToString(" · ")
+                Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            }
+            Box {
+                IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, "Chat options") }
+                DropdownMenu(menu, { menu = false }) {
+                    DropdownMenuItem({ Text(if (c.pinned) "Unpin" else "Pin") }, { menu = false; scope.launch { app.db.chat().upsert(c.copy(pinned = !c.pinned)) } })
+                    DropdownMenuItem({ Text("Rename") }, { menu = false; edit = "title" })
+                    DropdownMenuItem({ Text("Move to folder") }, { menu = false; edit = "folder" })
+                    DropdownMenuItem({ Text("Edit tags") }, { menu = false; edit = "tags" })
+                    DropdownMenuItem({ Text("Delete") }, { menu = false; edit = "delete" })
+                }
+            }
+        }
+    }
+    when (edit) {
+        "delete" -> AlertDialog(onDismissRequest = { edit = null }, title = { Text("Delete chat?") }, text = { Text("\"${c.title}\" and all its branches will be deleted.") },
+            confirmButton = { TextButton({ edit = null; scope.launch { app.db.chat().deleteConversation(c.id) } }) { Text("Delete") } },
+            dismissButton = { TextButton({ edit = null }) { Text("Cancel") } })
+        null -> Unit
+        else -> {
+            val field = edit!!
+            var value by remember(field) { mutableStateOf(when (field) { "title" -> c.title; "folder" -> c.folder; else -> c.tags }) }
+            AlertDialog(onDismissRequest = { edit = null },
+                title = { Text(when (field) { "title" -> "Rename chat"; "folder" -> "Folder (blank for none)"; else -> "Tags, comma-separated" }) },
+                text = { OutlinedTextField(value, { value = it.take(200) }, singleLine = true) },
+                confirmButton = { TextButton({
+                    edit = null
+                    scope.launch {
+                        app.db.chat().upsert(when (field) {
+                            "title" -> c.copy(title = value.ifBlank { c.title })
+                            "folder" -> c.copy(folder = value.trim())
+                            else -> c.copy(tags = value.split(',').map { it.trim() }.filter { it.isNotEmpty() }.joinToString(", "))
+                        })
+                    }
+                }) { Text("Save") } },
+                dismissButton = { TextButton({ edit = null }) { Text("Cancel") } })
+        }
+    }
+}
+
+private data class Target(val ref: String, val label: String, val location: ProcessingLocation, val allowed: Boolean)
+
+@Composable
+private fun Conversation(app: KilnApp, id: String, onOpenModels: () -> Unit, onBack: (() -> Unit)?) {
+    val s = LocalSpacing.current
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val conv by remember(id) { app.db.chat().conversation(id) }.collectAsState(null)
+    val messages by remember(id) { app.db.chat().messages(id) }.collectAsState(emptyList())
+    val live by app.chat.live.collectAsState()
+    val settings by app.settings.collectAsState()
+    val installed by app.models.installed.collectAsState()
+    val providers by remember { app.providers.providers }.collectAsState(emptyList())
+    val c = conv ?: return
+
+    val tree = remember(messages) { MessageTree(messages, { it.id }, { it.parentId }, { it.createdAt }) }
+    val thread = remember(tree, c.activeLeafId) { tree.thread(c.activeLeafId) }
+    val busy = live != null
+    val mode = ProcessingMode.of(settings[Settings.processingMode])
+
+    val targets = installed.map { Target(it.ref, it.name, ProcessingLocation.Local, true) } +
+        providers.filter { it.enabled }.map {
+            val loc = app.providers.location(it)
+            Target("provider:${it.id}", "${it.name} · ${it.model}", loc, mode.allows(loc))
+        }
+    val current = targets.firstOrNull { it.ref == c.modelRef }
+
+    var input by rememberSaveable(id) { mutableStateOf("") }
+    var editing by remember { mutableStateOf<MessageEntity?>(null) }
+    var showSystem by remember { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+    LaunchedEffect(thread.size, live?.text?.length) { if (thread.isNotEmpty()) listState.animateScrollToItem(thread.size) }
+
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { uri ->
+        if (uri != null) scope.launch(Dispatchers.IO) {
+            val all = app.db.chat().getMessages(id)
+            val text = if (uri.toString().endsWith(".json") || context.contentResolver.getType(uri)?.contains("json") == true) ChatExport.toJson(c, all) else ChatExport.toMarkdown(c, all)
+            context.contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray()) }
+        }
+    }
+
+    Column(Modifier.fillMaxSize().imePadding()) {
+        // Header: title, model/provider picker with its processing location, actions.
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (onBack != null) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back to chats") }
+            Text(c.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(start = 8.dp))
+            var pick by remember { mutableStateOf(false) }
+            Box {
+                OutlinedButton(onClick = { pick = true }) {
+                    Text(current?.let { "${it.label} · ${it.location.label}" } ?: "Choose model", maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 260.dp))
+                }
+                DropdownMenu(pick, { pick = false }) {
+                    if (targets.isEmpty()) DropdownMenuItem({ Text("No models installed: open Model Library") }, { pick = false; onOpenModels() })
+                    targets.forEach { t ->
+                        DropdownMenuItem(
+                            text = { Text("${t.label}  ·  ${t.location.label}" + if (!t.allowed) "  (blocked by Settings › Network)" else "") },
+                            enabled = t.allowed,
+                            onClick = { pick = false; scope.launch { app.db.chat().upsert(c.copy(modelRef = t.ref)) } },
+                        )
+                    }
+                }
+            }
+            var more by remember { mutableStateOf(false) }
+            Box {
+                IconButton(onClick = { more = true }) { Icon(Icons.Outlined.MoreVert, "More") }
+                DropdownMenu(more, { more = false }) {
+                    DropdownMenuItem({ Text("System prompt…") }, { more = false; showSystem = true })
+                    DropdownMenuItem({ Text("Export as Markdown") }, { more = false; exportLauncher.launch("${c.title.take(40)}.md") })
+                    DropdownMenuItem({ Text("Export as JSON (all branches)") }, { more = false; exportLauncher.launch("${c.title.take(40)}.json") })
+                }
+            }
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+        LazyColumn(state = listState, modifier = Modifier.weight(1f).fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(s.lg),
+            verticalArrangement = Arrangement.spacedBy(s.md)) {
+            if (thread.isEmpty() && !busy) item {
+                EmptyNote(if (current == null) "Pick a model above, then type a message." else "Messages to ${current.label} are processed ${current.location.label.lowercase()}.")
+            }
+            items(thread, key = { it.id }) { m ->
+                val liveText = live?.takeIf { it.messageId == m.id }
+                MessageItem(app, c, m, tree, liveText?.text, busy, onEdit = { editing = it })
+            }
+            live?.let { l ->
+                if (l.conversationId == id && thread.none { it.id == l.messageId }) item(key = l.messageId) { LiveItem(l.text, l.phase, l.location) }
+                else if (l.conversationId == id) item(key = "phase") { Text(l.phase, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            }
+        }
+
+        // Composer
+        Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.Bottom) {
+            OutlinedTextField(input, { input = it }, placeholder = { Text(current?.let { "Message ${it.label} (${it.location.label})" } ?: "Choose a model first") },
+                modifier = Modifier.weight(1f).heightIn(min = 52.dp, max = 220.dp), maxLines = 8)
+            Spacer(Modifier.width(8.dp))
+            if (busy) FilledIconButton(onClick = { app.chat.stop() }) { Icon(Icons.Outlined.Stop, "Stop generating") }
+            else FilledIconButton(enabled = input.isNotBlank(), onClick = {
+                val text = input
+                input = ""
+                scope.launch {
+                    if (c.modelRef == null && targets.isNotEmpty()) app.db.chat().upsert(c.copy(modelRef = targets.first().ref))
+                    app.chat.send(id, text)
+                }
+            }) { Icon(Icons.AutoMirrored.Outlined.Send, "Send") }
+        }
+    }
+
+    editing?.let { m ->
+        var text by remember(m.id) { mutableStateOf(m.content) }
+        AlertDialog(onDismissRequest = { editing = null }, title = { Text("Edit message") },
+            text = { OutlinedTextField(text, { text = it }, modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp)) },
+            confirmButton = { TextButton({ editing = null; app.chat.editAndResend(id, m.id, text) }) { Text("Send as new branch") } },
+            dismissButton = { TextButton({ editing = null }) { Text("Cancel") } })
+    }
+    if (showSystem) {
+        var text by remember { mutableStateOf(c.systemPrompt ?: settings[Settings.systemPrompt]) }
+        AlertDialog(onDismissRequest = { showSystem = false }, title = { Text("System prompt for this chat") },
+            text = { OutlinedTextField(text, { text = it.take(4000) }, modifier = Modifier.fillMaxWidth().heightIn(min = 140.dp)) },
+            confirmButton = { TextButton({ showSystem = false; scope.launch { app.db.chat().upsert(c.copy(systemPrompt = text)) } }) { Text("Save") } },
+            dismissButton = { TextButton({ showSystem = false; scope.launch { app.db.chat().upsert(c.copy(systemPrompt = null)) } }) { Text("Use default") } })
+    }
+}
+
+@Composable
+private fun LiveItem(text: String, phase: String, location: ProcessingLocation) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("Assistant", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (text.isNotEmpty()) MarkdownText(text)
+        LocationBadge(location, phase)
+    }
+}
+
+@Composable
+fun LocationBadge(location: ProcessingLocation, detail: String) {
+    val color = when (location) {
+        ProcessingLocation.Local -> MaterialTheme.colorScheme.primary
+        ProcessingLocation.Lan -> MaterialTheme.colorScheme.tertiary
+        ProcessingLocation.Cloud -> MaterialTheme.colorScheme.error
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Surface(shape = RoundedCornerShape(4.dp), border = BorderStroke(1.dp, color), color = MaterialTheme.colorScheme.surface) {
+            Text(location.label, style = MaterialTheme.typography.labelSmall, color = color, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+        }
+        Text(detail, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun MessageItem(app: KilnApp, c: ConversationEntity, m: MessageEntity, tree: MessageTree<MessageEntity>, liveText: String?, busy: Boolean, onEdit: (MessageEntity) -> Unit) {
+    val scope = rememberCoroutineScope()
+    val clipboard = LocalClipboardManager.current
+    val isUser = m.role == "user"
+    val siblings = tree.siblings(m.id)
+    val idx = siblings.indexOfFirst { it.id == m.id }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+        Text(if (isUser) "You" else "Assistant", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        val content = liveText ?: m.content
+        if (isUser) {
+            Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
+                Text(content, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(12.dp))
+            }
+        } else if (content.isNotEmpty()) MarkdownText(content)
+        m.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
+        if (!isUser && m.location != null && liveText == null) {
+            val loc = runCatching { ProcessingLocation.valueOf(m.location) }.getOrDefault(ProcessingLocation.Local)
+            val parts = listOfNotNull(
+                m.modelLabel,
+                m.tokensPerSecond?.let { String.format(java.util.Locale.US, "%.1f tok/s", it) },
+                m.generatedTokens?.let { "$it tokens" + if (m.finishReason?.contains("estimated") == true) " (estimated)" else "" },
+                m.finishReason?.substringBefore(',')?.takeIf { it in setOf("stopped", "interrupted", "maxtokens", "contextfull", "thermal", "length") }?.let {
+                    when (it) { "maxtokens", "length" -> "hit length limit"; "contextfull" -> "context full"; "thermal" -> "paused: device hot"; else -> it }
+                },
+                "generic prompt format".takeIf { m.finishReason?.contains("fallback-template") == true },
+            )
+            LocationBadge(loc, parts.joinToString(" · "))
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = { clipboard.setText(AnnotatedString(m.content)) }) { Icon(Icons.Outlined.ContentCopy, "Copy message", Modifier.size(18.dp)) }
+            if (isUser && !busy) IconButton(onClick = { onEdit(m) }) { Icon(Icons.Outlined.Edit, "Edit and resend", Modifier.size(18.dp)) }
+            if (!isUser && !busy) IconButton(onClick = { app.chat.regenerate(c.id, m.id) }) { Icon(Icons.Outlined.Refresh, "Regenerate", Modifier.size(18.dp)) }
+            if (siblings.size > 1) {
+                IconButton(enabled = idx > 0 && !busy, onClick = { scope.launch { app.chat.switchBranch(c.id, siblings[idx - 1].id) } }) { Icon(Icons.Outlined.ChevronLeft, "Previous branch") }
+                Text("${idx + 1}/${siblings.size}", style = MaterialTheme.typography.labelMedium)
+                IconButton(enabled = idx < siblings.size - 1 && !busy, onClick = { scope.launch { app.chat.switchBranch(c.id, siblings[idx + 1].id) } }) { Icon(Icons.Outlined.ChevronRight, "Next branch") }
+            }
+        }
+    }
+}

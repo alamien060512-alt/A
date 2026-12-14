@@ -1,0 +1,43 @@
+package app.kiln.llama
+
+/** Receives UTF-8 bytes of each generated token. Return false to stop. */
+fun interface TokenSink {
+    fun onBytes(bytes: ByteArray): Boolean
+}
+
+/**
+ * Raw JNI surface of libkiln_llama. Not thread-safe: call it only through
+ * [LlamaEngine], which runs everything on one dedicated thread.
+ */
+internal object LlamaNative {
+    init {
+        System.loadLibrary("kiln_llama")
+    }
+
+    object Status {
+        const val OK = 0
+        const val STOPPED = 1
+        const val CONTEXT_FULL = 2
+        const val MAX_TOKENS = 3
+        const val ERR_TOKENIZE = -1
+        const val ERR_PROMPT_TOO_LONG = -2
+        const val ERR_DECODE = -3
+    }
+
+    external fun nativeInit(libDir: String): String
+    external fun nativeDevices(): Array<String>
+    external fun nativeLastError(): String
+    external fun nativeLoad(path: String, nCtx: Int, nThreads: Int, nBatch: Int, useMmap: Boolean, flashAttn: Int): Long
+    external fun nativeUnload(handle: Long)
+    external fun nativeModelInfo(handle: Long): String
+    external fun nativeApplyTemplate(handle: Long, roles: Array<ByteArray>, contents: Array<ByteArray>, addAssistant: Boolean): ByteArray?
+    external fun nativeCountTokens(handle: Long, text: ByteArray): Int
+    external fun nativeRequestStop(handle: Long)
+    external fun nativeGenerate(
+        handle: Long, prompt: ByteArray,
+        temp: Float, topP: Float, topK: Int, minP: Float,
+        repeatPenalty: Float, repeatLastN: Int, seed: Int,
+        maxTokens: Int, sink: TokenSink, stats: LongArray,
+    ): Int
+    external fun nativeBench(handle: Long, pp: Int, tg: Int, out: LongArray): Int
+}

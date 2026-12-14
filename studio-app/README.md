@@ -1,17 +1,46 @@
-# Local AI Studio (working title)
+# Kiln
 
-Local-first Android AI assistant and coding workspace, built tablet-first for the
-Xiaomi Pad 8. **Status: phase 1 of 12 (foundation).** See `docs/FEATURE_MATRIX.md`
-for exactly what works.
+A local-first AI assistant for Android, built tablet-first for the Xiaomi Pad 8
+(Snapdragon 8s Gen 4, 8 GB RAM). Models run on the device through llama.cpp.
+LAN or cloud servers are used only when you add one, allow its location, and pick it for a chat.
 
-The name is a placeholder. To change it, see `docs/NAMING.md`; it's one line in
-`gradle.properties`.
+**Status:** phases 1–4 and part of phase 11 are built: foundation, hardware detection,
+local inference, model management, chat, and LAN/cloud providers. The coding agent,
+editor, terminal, Git, documents, images, audio, video, MCP and the build manager are
+not built yet. [docs/FEATURE_MATRIX.md](docs/FEATURE_MATRIX.md) is the exact list.
+**Nothing has been run on a real device yet.**
+
+## Build
 
 ```bash
-./gradlew :core:test            # runs anywhere with a JDK
-./gradlew :app:assembleDebug    # needs an Android SDK (ANDROID_HOME or local.properties)
+git clone --recursive <repo>        # llama.cpp is a submodule (third_party/llama.cpp)
+cd studio-app
+./gradlew :core:test                # 32 pure-Kotlin tests; needs only a JDK 17+
+./gradlew :app:testDebugUnitTest    # 6 JVM tests (provider client, export/import)
+./gradlew :app:assembleDebug        # needs Android SDK 35, NDK 27.2.12479018, CMake 3.31.6
+./gradlew :app:assembleRelease      # minified; uses keystore.properties if present, else the debug key
+llama/hosttest/run.sh               # builds llama.cpp + the JNI bridge for your PC and runs 24 checks with real models
 ```
 
-Docs: [Roadmap](docs/ROADMAP.md) · [Architecture](docs/ARCHITECTURE.md) ·
-[Feature matrix](docs/FEATURE_MATRIX.md) · [Environment](docs/ENVIRONMENT_REPORT.md) ·
-[Naming](docs/NAMING.md)
+Outputs are in `app/build/outputs/apk/`. The app is arm64-v8a only.
+
+## Using it
+
+1. **Model Library**: download a model (Qwen2.5 Coder 1.5B is a good first choice), or import a `.gguf`.
+2. **AI Chat**: new chat, pick the model in the header, type. Every reply shows where it ran (On device / LAN / Cloud) and its measured speed.
+3. **Settings › Hardware**: resource profile, threads, mmap. Only hardware Kiln can actually use is offered here.
+4. **Settings › Network**: add an OpenAI-compatible server (llama-server, Ollama, LM Studio…) and allow LAN or cloud.
+5. **Usage / Performance**: usage per day, benchmarks, and the full hardware diagnostics report.
+
+## Known limitations
+
+- Inference runs on the CPU only. The GPU (Adreno/Vulkan/OpenCL) and NPU (Hexagon/QNN) are detected and
+  reported, but no backend for them is compiled in, so they're never offered as options.
+- Text only. Image, audio, video and document input aren't built yet.
+- A reply that is still generating stops if Android kills Kiln in the background. The partial text is kept and marked "interrupted".
+- Cost budgets aren't shown: Kiln has no pricing data, and won't invent any.
+- Downloads use Android's DownloadManager, which needs the network the user started them on.
+
+Docs: [Roadmap](docs/ROADMAP.md) · [Architecture](docs/ARCHITECTURE.md) · [Feature matrix](docs/FEATURE_MATRIX.md) ·
+[Models and compatibility](docs/MODELS.md) · [Security and privacy](docs/SECURITY.md) · [Test report](docs/TEST_REPORT.md) ·
+[Environment](docs/ENVIRONMENT_REPORT.md) · [Naming](docs/NAMING.md)
