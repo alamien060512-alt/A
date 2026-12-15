@@ -361,6 +361,13 @@ private fun Conversation(app: KilnApp, id: String, onOpenModels: () -> Unit, onB
         }
 
         // Composer
+        val codeFiles = remember(thread) { CodeFiles.merge(thread.filter { it.role == "assistant" && it.error == null }.map { it.content }) }
+        if (codeFiles.isNotEmpty() && !busy) Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            androidx.compose.material3.AssistChip({ saveFiles = codeFiles }, label = { Text("Save ${codeFiles.size} code file${if (codeFiles.size == 1) "" else "s"} as .zip / project") },
+                leadingIcon = { Icon(Icons.Outlined.FolderZip, null, Modifier.size(18.dp)) })
+            CodeFiles.previewHtml(codeFiles)?.let { page -> androidx.compose.material3.AssistChip({ preview = page }, label = { Text("Preview") },
+                leadingIcon = { Icon(Icons.Outlined.PlayArrow, null, Modifier.size(18.dp)) }) }
+        }
         if (pending.isNotEmpty() || attachNote != null) Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             pending.forEachIndexed { i, b -> Thumb(b, Modifier.size(56.dp)) { pending = pending.filterIndexed { j, _ -> j != i } } }

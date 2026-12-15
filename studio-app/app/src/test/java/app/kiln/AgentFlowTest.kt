@@ -127,4 +127,27 @@ class AgentFlowTest {
         val system = org.json.JSONObject(synchronized(requests) { requests.first() }).getJSONArray("messages").getJSONObject(0).getString("content")
         assertTrue("- git_status" !in system && "- list_files" in system)
     }
+
+    @Test fun codePastedInAnAnswerIsNotSilentlyLost() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<KilnApp>()
+        app.settingsRepo.set(Settings.processingMode, "lan")
+        app.settingsRepo.set(Settings.agentPermission, "edit")
+        val provider = app.providers.save(null, "Fake", ProcessingLocation.Lan, "http://127.0.0.1:${server.localPort}/v1", "m", null, 0, 0, true)
+        withTimeout(5000) { while (app.settings.value[Settings.processingMode] != "lan") kotlinx.coroutines.delay(20) }
+        val project = app.projects.create("site", "empty")
+        script = listOf(
+            "Here is the page:\n**index.html**\n```html\n<h1>Hi</h1>\n```",   // pasted, not saved
+            "```tool\n{\"tool\": \"write_file\", \"path\": \"index.html\", \"content\": \"<h1>Hi</h1>\\n\"}\n```",
+            "Saved index.html.",
+        )
+        app.agent.start(project, "provider:${provider.id}", "make a website", continueRun = false)
+        val r = withTimeout(20_000) {
+            while (true) { val r = app.agent.run.value; if (r != null && r.status == RunStatus.Finished) return@withTimeout r; kotlinx.coroutines.delay(20) }
+            @Suppress("UNREACHABLE_CODE") error("")
+        }
+        assertTrue(r.steps.filterIsInstance<AgentStep.Problem>().any { "saved nothing" in it.text })
+        assertTrue("<h1>Hi</h1>" in project.fs.read("index.html"))
+        val prompt = org.json.JSONObject(synchronized(requests) { requests.first() }).getJSONArray("messages").getJSONObject(0).getString("content")
+        assertTrue("write_file" in prompt && "Never just describe changes" in prompt)
+    }
 }

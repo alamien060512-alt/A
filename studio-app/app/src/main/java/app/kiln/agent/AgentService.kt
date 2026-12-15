@@ -3,6 +3,7 @@ package app.kiln.agent
 import app.kiln.core.agent.AgentPermission
 import app.kiln.core.agent.AgentPolicy
 import app.kiln.core.agent.AgentProtocol
+import app.kiln.core.text.CodeFiles
 import app.kiln.core.agent.Decision
 import app.kiln.core.agent.ToolCall
 import app.kiln.core.agent.ToolRisk
@@ -137,6 +138,7 @@ class AgentService(
 
     private suspend fun loop(p: Project, modelRef: String?) {
         val max = settings.value[Settings.agentMaxSteps]
+        var nudged = false
         var lastSig: String? = null
         var repeats = 0
         try {
@@ -154,6 +156,15 @@ class AgentService(
                 history += PromptMessage(Role.Assistant, reply)
                 val parsed = AgentProtocol.parse(reply)
                 if (parsed == null) {
+                    // A small model sometimes pastes code in its answer instead of saving it. Ask once to save it for real.
+                    val wrote = _run.value?.steps.orEmpty().any { it is AgentStep.Action && it.risk == ToolRisk.Write }
+                    if (!nudged && !wrote && CodeFiles.extract(reply).any { it.path.contains('.') }) {
+                        nudged = true
+                        add(AgentStep.Problem("The model wrote code in its answer but saved nothing. Asking it to save the files with write_file."))
+                        history += PromptMessage(Role.User, "Nothing was saved: code in a normal reply is not written to the project. " +
+                            "Save each file now with a write_file tool call, one file per call, with the complete content.")
+                        continue
+                    }
                     add(AgentStep.Answer(reply.trim()))
                     log(p, "**Answer:** ${reply.trim()}\n")
                     update { it.copy(status = RunStatus.Finished) }

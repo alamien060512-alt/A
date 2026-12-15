@@ -65,6 +65,11 @@ object AgentProtocol {
         appendLine("Use valid JSON with string values; escape newlines in content as \\n. You will get the result back, then continue.")
         appendLine("When the task is done, reply normally (no tool block) with a short summary of what you changed.")
         appendLine("Read files before editing them. Prefer edit_file for small changes. Never invent file contents you have not read.")
+        appendLine("You only change the project through tools. If the user asks you to create, build or change something, do it with write_file or edit_file, one file per call, with the complete content. Never just describe changes or paste code in a normal reply: nothing is saved that way, and never claim a change you did not make with a tool.")
+        appendLine("Do not call a tool just to look around when the request is clear. For a new website, write index.html, style.css and app.js straight away. Example:")
+        appendLine("```tool")
+        appendLine("{\"tool\": \"write_file\", \"path\": \"index.html\", \"content\": \"<!doctype html>\\n<html>...</html>\\n\"}")
+        appendLine("```")
         appendLine()
         appendLine("Tools:")
         tools.forEach { t ->
