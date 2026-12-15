@@ -146,7 +146,8 @@ class ChatService(
         val location = provider?.let(providers::location) ?: ProcessingLocation.Local
         var base = MessageEntity(replyId, conversationId, parentUserId, Role.Assistant.wire, "", started, location = location.name)
 
-        suspend fun saveFinal(m: MessageEntity) {
+        // NonCancellable: after Stop the coroutine is cancelled, and the partial reply must still be saved.
+        suspend fun saveFinal(m: MessageEntity) = withContext(kotlinx.coroutines.NonCancellable) {
             dao.upsert(m)
             dao.getConversation(conversationId)?.let { dao.upsert(it.copy(activeLeafId = m.id, updatedAt = System.currentTimeMillis())) }
         }

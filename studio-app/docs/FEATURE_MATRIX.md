@@ -4,7 +4,7 @@ Statuses: **Tested** (built, and covered by passing automated tests), **Implemen
 but not yet exercised on a device), **Partial**, **Unsupported**, **Planned**.
 Mirrors `core/.../feature/FeatureMatrix.kt`; `CoreModelTest` fails if the two disagree.
 
-Nothing has been run on the Xiaomi Pad 8 yet. "Tested" means automated tests on a development machine.
+Nothing has been run on the Xiaomi Pad 8 by the developer yet; GPU/NPU acceleration in particular must be confirmed there. "Tested" means automated tests on a development machine.
 
 | Area | Feature | Status | Note |
 |---|---|---|---|
@@ -18,7 +18,8 @@ Nothing has been run on the Xiaomi Pad 8 yet. "Tested" means automated tests on 
 | Hardware | Resource profiles (battery/balanced/performance/custom) | Tested |  |
 | Inference | llama.cpp GGUF text inference (JNI) | Tested | Bridge tested end to end on a host build with real models; arm64 build compiles |
 | Inference | Runtime CPU-variant selection (armv8.0 to armv9.2) | Implemented | ggml backend DL; verify on device |
-| Inference | GPU / Vulkan / OpenCL / NPU backends | Unsupported | Not compiled in; reported honestly as unusable |
+| Inference | Adreno GPU (OpenCL) and Hexagon NPU (HTP) backends | Implemented | Compiled in (Snapdragon toolchain); offered only if registered at runtime; CPU fallback with reason; verify on the Pad |
+| Inference | Background-safe generation (foreground service) | Implemented | Wake lock + notification with Stop; not yet run on a device |
 | Models | GGUF metadata reader | Tested | Synthetic and real files |
 | Models | Compatibility registry from pinned llama.cpp | Tested | Generated from llama-arch.cpp at build time |
 | Models | Catalog downloads with SHA-256 verification | Implemented | DownloadManager; not yet run on a device |
@@ -34,11 +35,26 @@ Nothing has been run on the Xiaomi Pad 8 yet. "Tested" means automated tests on 
 | Providers | OpenAI-compatible LAN/cloud providers | Tested | Client tested against a fake streaming server |
 | Providers | Keystore-encrypted API keys | Implemented | Needs a device to verify |
 | Providers | Daily request/token limits and usage | Tested | Limit rules unit-tested |
-| Agent | Coding agent, scoped filesystem, terminal | Planned | Phase 5 |
-| Code | Editor, Git, projects | Planned | Phase 6 |
-| Documents | PDF and office documents | Planned | Phase 7 |
-| Images | Image understanding and generation | Planned | Phase 8 |
-| Audio | Speech-to-text and TTS | Planned | Phase 9 |
-| Video | Video understanding and generation | Planned | Phase 10 |
-| Connect | MCP and automation | Planned | Phase 11 |
-| Builds | Build manager and release pipeline | Planned | Phase 12 |
+| Chat | Messages kept when a conversation is updated | Tested | Fix: REPLACE had cascaded deletes |
+| Chat | Image attachments and document text in chat | Tested | Provider path tested; local vision path host-tested |
+| Agent | Coding agent with approvals, diffs and undo | Tested | Scripted model behind a fake LAN server |
+| Agent | Project-scoped filesystem | Tested |  |
+| Code | Projects, templates, import/export | Implemented |  |
+| Code | Code editor with diff view | Implemented | Compiles; not yet run on a device |
+| Code | Terminal (Android shell) | Implemented | Only tools installed for the app's shell |
+| Code | Git (JGit: clone, commit, branch, push, pull) | Implemented | HTTPS with Keystore tokens |
+| Documents | Text extraction (docx, xlsx, pptx, odf, html, text) | Tested |  |
+| Documents | PDF text per page (PDFBox) | Tested |  |
+| Documents | Document Q&A with ranked passages and citations | Tested |  |
+| Documents | Scanned PDFs read by a vision model | Implemented | Page rendering needs a device |
+| Images | Image understanding (local projector or provider) | Tested | Local mtmd vision tested on host with SmolVLM; provider path tested |
+| Images | Image generation | Partial | Through a LAN/cloud /images/generations endpoint only; no on-device diffusion |
+| Audio | Recording and audio decoding to 16 kHz WAV | Implemented | Needs a device |
+| Audio | Transcription (provider endpoint or local audio model) | Tested | Provider endpoint tested; local audio needs an audio model |
+| Audio | Dictation and read-aloud (Android speech) | Implemented | System recogniser and TTS engine |
+| Video | Video understanding (frames + optional transcript) | Implemented | Needs a device |
+| Video | Video generation | Unsupported | No runtime that fits this device; not offered |
+| Connect | MCP client (Streamable HTTP) as agent tools | Tested | Fake MCP server: session, SSE replies, typed args, mode gate |
+| Connect | Automation (scheduled prompts) | Tested | Runs and mode gate tested; WorkManager scheduling needs a device |
+| Builds | Build manager (tasks, live log, stop, history) | Tested |  |
+| Builds | Release pipeline (signed APK) | Implemented | Gradle release build with R8; sign with your own key |

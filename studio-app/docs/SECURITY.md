@@ -4,9 +4,14 @@
 
 | Permission | Why |
 |---|---|
-| `INTERNET` | Model downloads you start, and LAN/cloud providers you add and allow. Nothing else uses the network: no analytics, no telemetry, no update checks. |
+| `INTERNET` | Model downloads you start, and LAN/cloud providers and MCP servers you add and allow. Nothing else uses the network: no analytics, no telemetry, no update checks. |
+| `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_SPECIAL_USE`, `WAKE_LOCK` | Keep a reply, model load, build or automation running while Kiln is in the background. A notification with **Stop** is shown the whole time; the wake lock is released when the work ends (30-minute cap). |
+| `POST_NOTIFICATIONS` | That notification, and "automation finished". Asked for at first launch; Kiln works without it. |
+| `RECORD_AUDIO` | Multimodal › Audio › Record only. Asked for at first use. Audio stays in memory on the device unless you send it to a LAN/cloud model. |
 
-There are no storage, camera, microphone or location permissions. Imports go through the system file picker.
+There are no storage, camera or location permissions. Imports go through the system file picker; photos come from the
+system camera app (`TakePicturePreview`), so Kiln never holds the camera. A `FileProvider` exposes only
+`files/media/` (generated images), and only when you tap Share.
 `uses-native-library` entries for `libOpenCL.so` and `libcdsprpc.so` are optional. They exist only so that
 hardware detection can tell "not exposed to apps" apart from "absent".
 
@@ -33,7 +38,21 @@ hardware detection can tell "not exposed to apps" apart from "absent".
 - Imported GGUF files: the header is parsed with size limits before anything is copied, and the file name is sanitised (no paths).
 - Imported chat JSON: format checked, a message-count limit applied, all ids regenerated, and roles restricted to user/assistant/system.
 
-## Not built yet
+## Agent, terminal, MCP
 
-These belong to later phases, and the spec's rules for them still apply when they're built: agent approvals,
-workspace scoping, a command-injection review for the terminal, MCP tool approvals, and archive path-traversal checks.
+- The coding agent sees only its project folder (`ScopedFs`: no absolute paths, no `..`, symlinks that escape are refused).
+  Writes, deletions and commands wait for approval unless you chose a looser permission mode; every run is logged
+  to `.kiln/agent-log.md` and can be undone.
+- Commands (terminal, agent, Build Manager) run as the app's own Linux user with a private HOME and TMP. They can't
+  reach other apps' data. They can reach the network if the command does so itself; the processing mode governs
+  model and MCP traffic, not what a command you approve does.
+- MCP tools are always **Network** risk: each call is shown with its arguments and waits for approval. A server is LAN
+  or cloud like a provider; cloud MCP servers need `https://`, and the processing mode can block them all. Tokens are
+  Keystore-encrypted and sent only as `Authorization: Bearer` to that server.
+- Git credentials: HTTPS tokens per host, Keystore-encrypted.
+
+## Documents and media
+
+- Office/OpenDocument extraction parses XML with DTDs and external entities disabled (no XXE) and skips zip entries
+  over 50 MB. PDFs are parsed by PDFBox; password-protected PDFs are refused.
+- Imported documents, attachments, recordings and generated images live in app-private storage.

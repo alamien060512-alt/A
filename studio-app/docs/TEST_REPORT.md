@@ -1,37 +1,54 @@
-# Test report (2026-12-14)
+# Test report (2026-12-15)
 
 All of these ran in the cloud build container (x86_64 Linux, JDK 21). **No test has run on an Android device.**
 
 | Suite | Command | Result |
 |---|---|---|
-| Core (pure Kotlin) | `./gradlew :core:test` | 32 passed, 0 failed |
-| App JVM tests | `./gradlew :app:testDebugUnitTest` | 6 passed, 0 failed |
-| Native bridge (host build, real models) | `llama/hosttest/run.sh` | 24 checks passed |
-| Debug APK | `./gradlew :app:assembleDebug` | builds (87 MB) |
-| Release APK (R8) | `./gradlew :app:assembleRelease` | builds (28 MB); JNI classes and methods kept (checked with dexdump); 7 CPU variants packaged |
+| Core (pure Kotlin) | `./gradlew :core:test` | 44 passed, 0 failed |
+| App JVM tests (Robolectric) | `./gradlew :app:testDebugUnitTest` | 19 passed, 0 failed |
+| Native bridge (host build, real models) | `llama/hosttest/run.sh` | 35 checks passed, including vision |
+| Release APK (R8) | `./gradlew :app:assembleRelease` | builds; contains the CPU variants, `libggml-opencl.so`, `libggml-hexagon.so` and the HTP skels v73–v85 |
+
+## What the app tests cover
+
+- **Chat:** a provider reply streams and is saved. Images attached to a message are sent as content parts with that message only. Messages survive conversation updates: this is the regression test for the "invisible chat" bug.
+- **Agent:** a scripted model reads a file, an edit waits for approval and then applies, a command runs, the agent answers, and Undo restores the files.
+- **Documents:** docx extraction, storage and Q&A with numbered passages; PDF text per page (PDFBox).
+- **Images:** sent as `image_url` data URLs. In "Local only" mode nothing is sent to a LAN provider, for image questions and image generation alike.
+- **Audio:** the transcription multipart request (model, language, WAV); WAV encoding and resampling.
+- **Image generation:** `b64_json` is decoded and saved.
+- **MCP:** initialize and session id, tools/list, a tools/call answered over SSE (with a progress notification first), string→integer argument typing, tool names exposed to the agent as Network risk, and blocking by the processing mode.
+- **Build Manager:** stdout and stderr are captured, the exit code is reported, the log is saved, and Stop kills a running command within a second.
+- **Automation:** a run goes through the gateway and its result is kept; the processing mode blocks it.
+- **Screenshots:** the wide dark and narrow light layouts render, including a streaming reply.
 
 ## What the native host test covers
 
-It uses Qwen2.5-0.5B-Instruct Q4_K_M and stories260K, through the same `kiln_llama.cpp` the app uses:
+The host test uses Qwen2.5-0.5B-Instruct, stories260K and SmolVLM-256M (with its mmproj), through the same `kiln_llama.cpp` the app uses. It checks:
 
-- Model loading, including a missing file failing cleanly.
-- Chat-template formatting.
-- Greedy answers: "Paris", then "Tokyo" in a follow-up turn, which reused 32 KV-cache tokens.
-- Stop from the token callback.
-- `requestStop()` from another thread, after which the cache stays coherent and generation still works.
-- A prompt longer than the context is refused.
-- Token counting and benchmarking.
-- A model with no chat template returns null, so the app falls back to ChatML.
-
-For reference, this x86 host measured pp128 ≈ 312 tok/s and tg32 ≈ 41 tok/s on the 0.5B model. That says nothing about the tablet.
+- loading
+- templates
+- greedy answers
+- KV-cache reuse
+- stopping from the token callback and from another thread
+- context limits
+- token counting
+- benchmarking
+- choosing a device by name
+- vision: SmolVLM read "The New York Times" from a test photo
+- a corrupt image is reported as an error
+- the cache is clean after a media turn
 
 ## On-device checklist (not yet done)
 
-1. Install `app-debug.apk`. Usage / Performance › Hardware diagnostics should list the CPU features, the GPU renderer, the Vulkan version and the thermal status, with the CPU as the only usable compute.
-2. Settings › Hardware shows only CPU options. Nothing for GPU or NPU.
-3. Model Library: download Qwen2.5 Coder 1.5B. Watch progress, then SHA-256 verification, then Installed.
-4. Chat: send a message. The reply streams, and the badge says "On device", the model name and tok/s.
-5. Stop mid-reply. Regenerate, then switch branches with < 1/2 >. Edit a user message.
-6. Rotate the tablet and switch to another app. Kill Kiln mid-reply: on reopening, the reply is there, marked "interrupted".
-7. Benchmark the 1.5B, 3B and 7B models in Model Manager. Note the RAM use and how hot the tablet gets.
-8. Add a LAN llama-server and run Test. With "Local only" set, that chat must be blocked and nothing sent. Allow LAN, and it streams with a "LAN" badge.
+1. Install the APK. Usage › Hardware diagnostics should list OpenCL (Adreno) and the NPU (HTP) as usable if the
+   vendor libraries are exposed to apps. Settings › Hardware › Compute device then offers them.
+2. Load a 1.5B–3B model with Auto. The reply badge must say "NPU (Hexagon) N/N layers" or "GPU (OpenCL) …". If the
+   accelerator refuses the model, the badge says CPU and gives the reason. Compare the tok/s figures with CPU.
+3. Start a long reply, switch to another app for a minute, then come back. The notification should have shown
+   progress, and the reply should be complete.
+4. Chat: send several messages, leave the chat and reopen it. Every message must still be there.
+5. Multimodal: import a PDF and ask about it; attach a photo to a vision model; record 10 s of speech; ask about a short video.
+6. Projects → Agent → Build Manager on the Python template. Python is not on Android by default, so expect "not found".
+7. Add an MCP server on your PC (LAN) and call a tool from the MCP screen, then from the agent.
+8. Create an hourly automation that runs while charging, plug the tablet in, and wait for the notification.

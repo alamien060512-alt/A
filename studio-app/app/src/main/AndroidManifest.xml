@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!-- Every permission is documented in docs/SECURITY.md.
          INTERNET: model downloads the user starts, and LAN/cloud providers the
@@ -50,6 +51,14 @@
             android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="On-device language model inference the user started; runs until the reply ends or the user taps Stop." />
+        </service>
+        <!-- WorkManager's foreground service, for scheduled automations the user created. -->
+        <service
+            android:name="androidx.work.impl.foreground.SystemForegroundService"
+            android:foregroundServiceType="specialUse"
+            tools:node="merge">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="A scheduled prompt the user created in Automation runs a local language model." />
         </service>
         <activity
             android:name=".MainActivity"

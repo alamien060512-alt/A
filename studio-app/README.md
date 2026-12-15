@@ -4,20 +4,20 @@ A local-first AI assistant for Android, built tablet-first for the Xiaomi Pad 8
 (Snapdragon 8s Gen 4, 8 GB RAM). Models run on the device through llama.cpp.
 LAN or cloud servers are used only when you add one, allow its location, and pick it for a chat.
 
-**Status:** phases 1–4 and part of phase 11 are built: foundation, hardware detection,
-local inference, model management, chat, and LAN/cloud providers. The coding agent,
-editor, terminal, Git, documents, images, audio, video, MCP and the build manager are
-not built yet. [docs/FEATURE_MATRIX.md](docs/FEATURE_MATRIX.md) is the exact list.
-**Nothing has been run on a real device yet.**
+**Status:** all 12 phases are built. That covers local inference on the CPU, Adreno GPU (OpenCL) or Hexagon NPU; chat with
+attachments; the coding agent, editor, terminal and Git; documents, images, audio and video; MCP; automation; and the
+build manager. Image generation goes through a LAN or cloud server only, and video generation is not offered.
+[docs/FEATURE_MATRIX.md](docs/FEATURE_MATRIX.md) is the exact list.
+**Nothing has been run on a real device by the developer yet**, and GPU/NPU acceleration in particular needs confirming on the Pad.
 
 ## Build
 
 ```bash
 git clone --recursive <repo>        # llama.cpp is a submodule (third_party/llama.cpp)
 cd studio-app
-./gradlew :core:test                # 32 pure-Kotlin tests; needs only a JDK 17+
-./gradlew :app:testDebugUnitTest    # 6 JVM tests (provider client, export/import)
-./gradlew :app:assembleDebug        # needs Android SDK 35, NDK 27.2.12479018, CMake 3.31.6
+./gradlew :core:test                # 44 pure-Kotlin tests; needs only a JDK 17+
+./gradlew :app:testDebugUnitTest    # 19 Robolectric tests (chat, agent, media, MCP, builds, automation)
+./gradlew :app:assembleDebug        # needs Android SDK 35, NDK 27.2.12479018, CMake 3.31.6 (GPU/NPU: see docs/BUILDING.md)
 ./gradlew :app:assembleRelease      # minified; uses keystore.properties if present, else the debug key
 llama/hosttest/run.sh               # builds llama.cpp + the JNI bridge for your PC and runs 24 checks with real models
 ```

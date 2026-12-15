@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.ensureActive
 import java.io.File
 import java.util.concurrent.TimeUnit
 
@@ -96,7 +97,17 @@ class ShellSession(val cwd: File, private val scope: CoroutineScope, private val
                         onOutput?.invoke(s)
                     }
                 }.apply { start() }
-                val finished = p.waitFor(timeoutSeconds, TimeUnit.SECONDS)
+                // Poll so that cancelling the coroutine (Stop) kills the process.
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds)
+                var finished = false
+                try {
+                    while (!finished && System.nanoTime() < deadline) {
+                        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                        finished = p.waitFor(200, TimeUnit.MILLISECONDS)
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    p.destroyForcibly(); throw e
+                }
                 if (!finished) p.destroyForcibly()
                 reader.join(2000)
                 CommandResult(if (finished) p.exitValue() else null, synchronized(out) { out.toString() }, !finished)
