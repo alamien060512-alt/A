@@ -113,6 +113,14 @@ object Settings {
         maxLength = 4000, multiline = true,
     )
 
+    val pictureQuality = ChoiceSetting(
+        "multimodal.pictureQuality", "Picture quality (on this device)",
+        "How the on-device picture maker trades speed for detail. Pictures made by an online maker or your own provider ignore this.",
+        SettingsSection.Multimodal,
+        app.kiln.core.text.PictureQuality.entries.map { ChoiceOption(it.id, it.label) },
+        default = app.kiln.core.text.PictureQuality.Balanced.id,
+    )
+
     val storageQuotaGb = ChoiceSetting(
         "models.storageQuota", "Model storage limit",
         "Downloads and imports are refused if they would push installed models past this size.",
@@ -231,7 +239,7 @@ object Settings {
     )
 
     val all: List<SettingDefinition<*>> = listOf(
-        theme, accent, density, textScale, reduceMotion, startDestination,
+        theme, accent, density, textScale, reduceMotion, startDestination, pictureQuality,
         contextLength, storageQuotaGb, temperature, topP, topK, minP, repeatPenalty, maxTokens, seed, stopSequences, systemPrompt,
         computeDevice, gpuLayers, profile, threads, batchSize, useMmap, flashAttention, idleUnloadMinutes, pauseWhenHot,
         processingMode, requestTimeoutSeconds, keepHistory,

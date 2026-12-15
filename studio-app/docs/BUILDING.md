@@ -28,3 +28,19 @@ What the accelerated APK contains:
 At runtime, Settings > Hardware > Compute device lists only the devices llama.cpp actually
 registered. Each reply's metadata shows where it really ran, from llama.cpp's own
 "offloaded N/M layers" report.
+
+
+## Picture engine (stable-diffusion.cpp)
+
+`:sdimage` builds `third_party/stable-diffusion.cpp` (a git submodule, pinned to the Sept 2025 commit `dc46993`, which has the
+stable `new_sd_ctx` / `generate_image` API) as its own library. It carries its own ggml, built static with hidden
+visibility, so it cannot clash with the chat engine's. `git submodule update --init --recursive` fetches it.
+
+Host test with a real model (about 2 GB download, x86 or arm64 Linux/macOS):
+
+```bash
+./sdimage/hosttest/run.sh            # SDXS (unsupported by this pin) is only used to check failures; use SD-Turbo:
+WORK_DIR=build/sdhosttest java -cp build/sdhosttest/out HostTest "$PWD/build/sdhosttest" "$PWD/build/sdhosttest/models/sdturbo.gguf" 512 2
+```
+
+The checkpoint is `Green-Sky/SD-Turbo-GGUF` `sd_turbo-f16-q8_0.gguf` (2,023,745,376 bytes, SHA-256 d50be765...1580).

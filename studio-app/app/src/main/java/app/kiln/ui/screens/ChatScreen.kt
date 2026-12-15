@@ -55,6 +55,7 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.ui.graphics.Color
 import app.kiln.core.AppBrand
+import app.kiln.core.model.ModelCatalog
 import app.kiln.core.text.ImageIntent
 import app.kiln.core.docs.DocText
 import app.kiln.chat.MessageExport
@@ -322,6 +323,7 @@ private fun Conversation(app: KilnApp, id: String, onOpenModels: () -> Unit, sho
     var attachMenu by remember { mutableStateOf(false) }
     val ctx = LocalContext.current
     val imageMaker by app.media.imageProvider.collectAsState()
+    val deviceImage = app.models.images.collectAsState().value.isNotEmpty()
     val allPending = pending.size + (pendingVideo?.second?.size ?: 0)
 
     val pickImages = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(6)) { uris ->
@@ -379,8 +381,11 @@ private fun Conversation(app: KilnApp, id: String, onOpenModels: () -> Unit, sho
         val picture = forceKind != null || createMode || (allPending == 0 && pendingDocs.isEmpty() && ImageIntent.detect(text))
         var kind = forceKind
         if (picture && kind == null) {
+            val explicit = imageMaker
             when {
-                imageMaker != null -> kind = "image"
+                explicit == MediaService.Device && deviceImage -> kind = "image"
+                explicit != null && explicit != MediaService.Device -> kind = "image"
+                deviceImage -> { app.media.imageProviderRef = MediaService.Device; kind = "image" }
                 mode.allows(ProcessingLocation.Cloud) -> { app.media.imageProviderRef = MediaService.Pollinations; kind = "image" }
                 keepDrawing -> kind = "draw"
                 else -> { offerMaker = true; return }   // keep the text; ask first
@@ -395,23 +400,38 @@ private fun Conversation(app: KilnApp, id: String, onOpenModels: () -> Unit, sho
         }
     }
 
-    if (offerMaker) AlertDialog(onDismissRequest = { offerMaker = false }, title = { Text("Make a real picture?") }, text = {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("The model on this tablet can only draw simple shapes. For real pictures, like a tiger or a landscape, Kiln can use a free online image maker.")
-            Text("Only your picture description is sent, to image.pollinations.ai. Your chats and files are not. This turns on Cloud in Settings › Network.", style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }, confirmButton = {
-        TextButton({
-            offerMaker = false
-            scope.launch {
-                app.settingsRepo.set(Settings.processingMode, "hybrid")
-                app.media.imageProviderRef = MediaService.Pollinations
-                withContext(Dispatchers.Default) { app.settings.first { it[Settings.processingMode] == "hybrid" } }
-                send("image")
+    if (offerMaker) AlertDialog(onDismissRequest = { offerMaker = false }, title = { Text("Make real pictures") }, text = {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("The chat model can only draw simple shapes. For real pictures, pick a picture maker:")
+            Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("On this tablet (recommended)", style = MaterialTheme.typography.titleSmall)
+                    Text("Downloads SD-Turbo once (2 GB). Private, works offline, about a minute per picture.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    androidx.compose.material3.Button({
+                        offerMaker = false
+                        runCatching { app.models.startDownload(ModelCatalog.byId("sd-turbo")!!) }
+                            .onSuccess { app.media.imageProviderRef = MediaService.Device; attachNote = "Downloading the picture model (2 GB). Keep using Kiln; when it finishes, press send again. Progress: Get models." }
+                            .onFailure { attachNote = it.message }
+                    }) { Text("Download the picture model") }
+                }
             }
-        }) { Text("Allow and use it") }
-    }, dismissButton = { TextButton({ offerMaker = false; keepDrawing = true; send("draw") }) { Text("Draw a simple picture") } })
+            Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Free online maker", style = MaterialTheme.typography.titleSmall)
+                    Text("Fast. Only your picture description is sent, to image.pollinations.ai. Turns on Cloud in Settings › Network.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    androidx.compose.material3.OutlinedButton({
+                        offerMaker = false
+                        scope.launch {
+                            app.settingsRepo.set(Settings.processingMode, "hybrid")
+                            app.media.imageProviderRef = MediaService.Pollinations
+                            withContext(Dispatchers.Default) { app.settings.first { it[Settings.processingMode] == "hybrid" } }
+                            send("image")
+                        }
+                    }) { Text("Allow and use it") }
+                }
+            }
+        }
+    }, confirmButton = {}, dismissButton = { TextButton({ offerMaker = false; keepDrawing = true; send("draw") }) { Text("Just draw a simple picture") } })
 
     Column(Modifier.fillMaxSize().imePadding()) {
         // Header: title (wide screens), model picker with its processing location, actions.
@@ -494,19 +514,8 @@ private fun Conversation(app: KilnApp, id: String, onOpenModels: () -> Unit, sho
                     CodeFiles.previewHtml(codeFiles)?.let { page -> AssistChip({ preview = page }, label = { Text("Preview") }, leadingIcon = { Icon(Icons.Outlined.PlayArrow, null, Modifier.size(18.dp)) }) }
                 }
                 attachNote?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                if (createMode && imageMaker == null && !keepDrawing) Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("Pictures drawn by the model on this device are simple. For real pictures, use an image maker.", style = MaterialTheme.typography.bodyMedium)
-                        Text("The free online maker sends your description to image.pollinations.ai, so Settings › Network must allow Cloud.", style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            androidx.compose.material3.Button({ app.media.imageProviderRef = MediaService.Pollinations }) { Text("Use the free online maker") }
-                            TextButton({ keepDrawing = true }) { Text("Keep drawing") }
-                        }
-                    }
-                }
-                if (createMode && imageMaker != null) Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Picture maker: " + if (imageMaker == MediaService.Pollinations) "free online maker" else "your provider", style = MaterialTheme.typography.bodySmall,
+                if (createMode && imageMaker != null && (imageMaker != MediaService.Device || deviceImage)) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Picture maker: " + when (imageMaker) { MediaService.Pollinations -> "free online maker"; MediaService.Device -> "on this device"; else -> "your provider" }, style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
                     TextButton({ app.media.imageProviderRef = null; keepDrawing = true }) { Text("Use drawing instead") }
                 }
@@ -514,7 +523,7 @@ private fun Conversation(app: KilnApp, id: String, onOpenModels: () -> Unit, sho
                     Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
                         if (pending.isNotEmpty() || pendingDocs.isNotEmpty() || pendingVideo != null || attaching || createMode) androidx.compose.foundation.lazy.LazyRow(
                             Modifier.padding(start = 8.dp, top = 4.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            if (createMode) item { InputChip(true, { createMode = false }, label = { Text(when (imageMaker) { null -> "Drawing"; MediaService.Pollinations -> "Making a picture (online)"; else -> "Making a picture" }) },
+                            if (createMode) item { InputChip(true, { createMode = false }, label = { Text(when (imageMaker) { null -> if (deviceImage) "Making a picture" else "Drawing"; MediaService.Pollinations -> "Making a picture (online)"; MediaService.Device -> "Making a picture (on this device)"; else -> "Making a picture" }) },
                                 leadingIcon = { Icon(Icons.Outlined.Brush, null, Modifier.size(18.dp)) }, trailingIcon = { Icon(Icons.Outlined.Close, "Turn off", Modifier.size(16.dp)) }) }
                             itemsIndexed(pending) { i, b -> Thumb(b, Modifier.size(56.dp)) { pending = pending.filterIndexed { j, _ -> j != i } } }
                             pendingVideo?.let { v -> item { InputChip(true, { pendingVideo = null }, label = { Text("Video · ${v.second.size} frames") },
@@ -593,7 +602,7 @@ private fun LiveItem(text: String, phase: String, location: ProcessingLocation) 
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text("Assistant", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (text.isNotEmpty()) MarkdownText(text, streaming = true)
-        if (phase.startsWith("Creating image")) ShimmerPicture("Creating your picture…")
+        if (phase.startsWith("Creating image")) ShimmerPicture(phase.replaceFirst("Creating image", "Creating your picture").replace(" — ", "\n"))
         else if (text.isEmpty()) ThinkingDots()
         LocationBadge(location, phase)
     }

@@ -314,4 +314,37 @@ class MediaFlowTest {
         assertEquals("Cloud", reply.location)
         assertEquals("Free online image maker", reply.modelLabel)
     }
+
+    @Test fun createPictureCanUseThePictureModelOnThisDevice() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<KilnApp>()
+        val ref = setup(app)
+        val before = requests.size
+        val asked = ArrayList<String>()
+        val made = java.io.File(app.cacheDir, "device.png").apply { writeBytes(png + ByteArray(8)) }
+        app.chat.deviceImageAvailable = { true }
+        app.chat.deviceImageGenerator = { request, progress -> asked += request; progress("on this device, step 1 of 2…"); made }
+        app.media.imageProviderRef = MediaService.Device
+        val conv = app.chat.newConversation(ref)
+        app.chat.send(conv, "make me an image of a tiger", create = "image")
+        withTimeout(15_000) {
+            while (true) {
+                val r = runCatching { lastReply(app, conv) }.getOrNull()
+                if (app.chat.live.value == null && r != null && r.role == "assistant" && app.chat.images(r.id).isNotEmpty()) break
+                kotlinx.coroutines.delay(50)
+            }
+        }
+        val reply = lastReply(app, conv)
+        assertEquals(listOf("make me an image of a tiger"), asked)
+        assertEquals("Local", reply.location)
+        assertTrue(reply.modelLabel!!.contains("SD-Turbo"))
+        assertEquals(before, requests.size)   // nothing was sent to any server
+
+        // Not installed: a clear error, not a silent switch to a cloud maker.
+        app.chat.deviceImageAvailable = { false }
+        val conv2 = app.chat.newConversation(ref)
+        app.chat.send(conv2, "make me an image of a fox", create = "image")
+        withTimeout(15_000) { while (true) { val r = runCatching { lastReply(app, conv2) }.getOrNull(); if (app.chat.live.value == null && r?.role == "assistant") break; kotlinx.coroutines.delay(50) } }
+        assertTrue(lastReply(app, conv2).error.orEmpty().contains("not installed"))
+        assertEquals(before, requests.size)
+    }
 }

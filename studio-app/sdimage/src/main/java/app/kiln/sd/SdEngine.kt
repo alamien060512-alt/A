@@ -45,7 +45,8 @@ sealed interface SdState {
  * step; the model is then reloaded on the next request.
  */
 class SdEngine {
-    private val native = SdNative()
+    // Created on first use, so merely having an engine never loads the native library.
+    private val native by lazy { SdNative() }
     private val dispatcher: CoroutineDispatcher = Executors.newSingleThreadExecutor { r -> Thread(null, r, "kiln-sd", 64L * 1024 * 1024) }.asCoroutineDispatcher()
     private var handle = 0L
     private var loadedPath: String? = null
@@ -58,7 +59,13 @@ class SdEngine {
     val loadedModel: String? get() = loadedPath
     val isBusy: Boolean get() = generating
 
-    private fun ensureInit() { if (!inited) { native.nativeInit(); inited = true } }
+    private fun ensureInit() {
+        if (inited) return
+        try { native.nativeInit() }
+        catch (e: UnsatisfiedLinkError) { throw SdException("The picture engine could not start on this device.") }
+        catch (e: NoClassDefFoundError) { throw SdException("The picture engine could not start on this device.") }
+        inited = true
+    }
 
     /** Makes one picture with the checkpoint at [modelPath], loading it first if needed. */
     suspend fun generate(modelPath: String, request: SdRequest, threads: Int, onStep: (step: Int, steps: Int) -> Unit = { _, _ -> }): SdPicture = withContext(dispatcher) {

@@ -108,6 +108,11 @@ class ChatService(
 
     /** Set by KilnApp once the media service exists: makes an image with a provider and returns the PNG. */
     var imageGenerator: (suspend (providerRef: String, prompt: String, size: String) -> java.io.File)? = null
+    /** Makes a picture on this device; [onProgress] receives short status text. Set by KilnApp. */
+    var deviceImageGenerator: (suspend (request: String, onProgress: (String) -> Unit) -> java.io.File)? = null
+    var deviceImageAvailable: () -> Boolean = { false }
+    /** Asks the on-device picture maker to stop. */
+    var imageStop: () -> Unit = {}
     /** The provider chosen for image generation, or null. */
     var imageProviderRef: () -> String? = { null }
 
@@ -187,6 +192,7 @@ class ChatService(
     }
 
     fun stop() {
+        imageStop()
         inference.engine.stop()
         job?.cancel()
     }
@@ -367,13 +373,32 @@ class ChatService(
     /** Makes a picture with the image provider and stores it as the reply's attachment. */
     private suspend fun replyWithImage(conversationId: String, replyId: String, parentUserId: String, prompt: String, base: MessageEntity,
                                       saveFinal: suspend (MessageEntity) -> Unit) {
-        val ref = imageProviderRef()
+        // Which maker: the one chosen, else the picture model on this device if installed.
+        val chosen = imageProviderRef() ?: if (deviceImageAvailable()) app.kiln.media.MediaService.Device else null
+        if (chosen == app.kiln.media.MediaService.Device) {
+            val gen = deviceImageGenerator
+            if (gen == null || !deviceImageAvailable()) {
+                saveFinal(base.copy(error = "The picture model is not installed. Download SD-Turbo in Get models, or choose another picture maker."))
+                return
+            }
+            _live.value = LiveReply(conversationId, replyId, "", ProcessingLocation.Local, "Creating image — preparing…")
+            try {
+                val file = gen(prompt) { status -> _live.value = LiveReply(conversationId, replyId, "", ProcessingLocation.Local, "Creating image — $status") }
+                withContext(Dispatchers.IO) { file.copyTo(java.io.File(dirOf(replyId).apply { mkdirs() }, "0.png"), true) }
+                saveFinal(base.copy(content = "Here is your image.", location = ProcessingLocation.Local.name, modelLabel = "Picture model on this device (SD-Turbo)", finishReason = "stop"))
+            } catch (e: CancellationException) {
+                saveFinal(base.copy(content = "", location = ProcessingLocation.Local.name, finishReason = "stopped"))
+            } catch (e: Exception) {
+                saveFinal(base.copy(location = ProcessingLocation.Local.name, error = e.message ?: e.javaClass.simpleName))
+            } finally { _live.value = null }
+            return
+        }
+        val ref = chosen
         val builtin = ref == app.kiln.media.MediaService.Pollinations
         val provider = if (builtin) null else ref?.let { providers.get(it.removePrefix("provider:")) }
         val gen = imageGenerator
         if (ref == null || gen == null || (!builtin && provider == null)) {
-            saveFinal(base.copy(error = "No image maker is set up. Tap Create picture and choose one (there is a free online maker), or use Studio › Image to pick a LAN or cloud provider. " +
-                "Turn Create picture off to have the model draw a simple picture instead."))
+            saveFinal(base.copy(error = "No picture maker is set up. Download the picture model in Get models, or turn on the free online maker, or use Studio › Image to pick a LAN or cloud provider."))
             return
         }
         val loc = if (builtin) ProcessingLocation.Cloud else providers.location(provider!!)

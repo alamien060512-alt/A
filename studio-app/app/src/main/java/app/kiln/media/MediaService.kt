@@ -66,6 +66,8 @@ class MediaService(
     companion object {
         /** The built-in free online image maker (a cloud service: needs Settings › Network to allow Cloud). */
         const val Pollinations = "builtin:pollinations"
+        /** The picture model on this device (SD-Turbo): private, works offline. */
+        const val Device = "builtin:device"
     }
 
     private val docDir = File(context.filesDir, "documents").apply { mkdirs() }
@@ -212,7 +214,11 @@ class MediaService(
      * Makes a picture and saves it. [ref] is a provider ("provider:<id>", its /images/generations
      * endpoint) or [Pollinations], a free online maker. Both are Cloud/LAN: the processing mode decides.
      */
+    /** Set by KilnApp: makes a picture with the on-device model. */
+    var deviceGenerator: (suspend (prompt: String) -> File)? = null
+
     suspend fun generateImage(ref: String, prompt: String, size: String): File = tracked("Generating an image…") {
+        if (ref == Device) return@tracked (deviceGenerator ?: throw GatewayException("The on-device picture model is not available.")).invoke(prompt)
         if (ref == Pollinations) {
             gateway.requireAllowed(ProcessingLocation.Cloud, "The free online image maker (image.pollinations.ai)")
             val (w, h) = size.split('x').let { (it.getOrNull(0)?.toIntOrNull() ?: 1024) to (it.getOrNull(1)?.toIntOrNull() ?: 1024) }

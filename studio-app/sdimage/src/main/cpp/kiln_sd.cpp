@@ -23,6 +23,7 @@
 namespace {
 
 std::atomic<bool> g_stop{false};
+std::atomic<bool> g_generating{false};   // Stop only applies while a picture is being made (the callback also fires while loading)
 std::mutex g_mu;
 std::string g_error;
 std::string g_log;
@@ -55,7 +56,7 @@ void log_cb(enum sd_log_level_t level, const char * text, void *) {
 // Called after every sampling step. The library has no cancel call, so Stop works by
 // unwinding out of here; the caller then frees the context (see nativeGenerate).
 void progress_cb(int step, int steps, float seconds, void *) {
-    if (g_stop.load()) throw StopRequested{};
+    if (g_generating.load() && g_stop.load()) throw StopRequested{};
     Progress * p = g_progress;
     if (p && p->sink) p->env->CallVoidMethod(p->sink, p->mid, (jint) step, (jint) steps, (jfloat) seconds);
 }
@@ -91,7 +92,9 @@ JNIEXPORT jlong JNICALL Java_app_kiln_sd_SdNative_nativeLoad(JNIEnv * env, jobje
     cp.vae_decode_only = true;
     cp.free_params_immediately = false;   // keep the weights so several pictures can follow
     cp.vae_tiling = vaeTiling;            // decode in tiles: far less peak memory
-    sd_ctx_t * ctx = new_sd_ctx(&cp);
+    g_stop.store(false);
+    sd_ctx_t * ctx = nullptr;
+    try { ctx = new_sd_ctx(&cp); } catch (const std::exception & e) { std::lock_guard<std::mutex> lk(g_mu); g_error = e.what(); }
     if (!ctx) {
         std::lock_guard<std::mutex> lk(g_mu);
         if (g_error.empty()) g_error = "The image model failed to load.";
@@ -104,7 +107,7 @@ JNIEXPORT void JNICALL Java_app_kiln_sd_SdNative_nativeUnload(JNIEnv *, jobject,
     if (handle) free_sd_ctx(reinterpret_cast<sd_ctx_t *>(handle));
 }
 
-JNIEXPORT void JNICALL Java_app_kiln_sd_SdNative_nativeRequestStop(JNIEnv *, jobject) { g_stop.store(true); }
+JNIEXPORT void JNICALL Java_app_kiln_sd_SdNative_nativeRequestStop(JNIEnv *, jobject) { if (g_generating.load()) g_stop.store(true); }
 
 /**
  * Makes one picture. Returns RGB bytes (width*height*3), or null: on error (see nativeLastError)
@@ -138,17 +141,21 @@ JNIEXPORT jbyteArray JNICALL Java_app_kiln_sd_SdNative_nativeGenerate(JNIEnv * e
         g_progress = &prog;
     }
     sd_image_t * out = nullptr;
+    g_generating.store(true);
     try {
         out = generate_image(ctx, &gp);
     } catch (const StopRequested &) {
+        g_generating.store(false);
         g_progress = nullptr;
         std::lock_guard<std::mutex> lk(g_mu); g_error = "stopped";
         return nullptr;
     } catch (const std::exception & e) {
+        g_generating.store(false);
         g_progress = nullptr;
         std::lock_guard<std::mutex> lk(g_mu); g_error = e.what();
         return nullptr;
     }
+    g_generating.store(false);
     g_progress = nullptr;
     if (!out || !out[0].data) {
         std::lock_guard<std::mutex> lk(g_mu);

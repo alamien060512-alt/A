@@ -49,6 +49,7 @@ class KilnApp : Application() {
     lateinit var gateway: app.kiln.inference.ModelGateway; private set
     lateinit var agent: app.kiln.agent.AgentService; private set
     lateinit var media: app.kiln.media.MediaService; private set
+    lateinit var imageGen: app.kiln.media.ImageGenService; private set
     lateinit var mcp: app.kiln.mcp.McpService; private set
     lateinit var builds: app.kiln.build.BuildService; private set
     lateinit var automation: app.kiln.automation.AutomationService; private set
@@ -91,6 +92,11 @@ class KilnApp : Application() {
         gateway = app.kiln.inference.ModelGateway(this, settings, inference, models, providers)
         agent = app.kiln.agent.AgentService(gateway, git, settings, scope, ::shellEnv) { toolProviders.toList() }
         media = app.kiln.media.MediaService(this, gateway, providers)
+        imageGen = app.kiln.media.ImageGenService(this, scope, models, inference, settings, media.outputDir)
+        media.deviceGenerator = { prompt -> imageGen.generate(prompt) }
+        chat.deviceImageGenerator = { request, onProgress -> imageGen.generate(request, onProgress) }
+        chat.deviceImageAvailable = { imageGen.available }
+        chat.imageStop = { imageGen.stop() }
         chat.imageGenerator = { ref, prompt, size -> media.generateImage(ref, prompt, size) }
         chat.imageProviderRef = { media.imageProviderRef }
         mcp = app.kiln.mcp.McpService(this, secrets, settings) { settings.value[Settings.requestTimeoutSeconds].toInt() }
@@ -105,7 +111,7 @@ class KilnApp : Application() {
     /** What long-running work is in progress, as notification text; null when idle. */
     val currentWork: StateFlow<String?> by lazy {
         combine(combine(chat.live, engine.state, models.transfers, agent.run, media.busy) { a, b, c, d, e -> listOf(a, b, c, d, e) },
-            builds.current) { l, build ->
+            builds.current, imageGen.busy) { l, build, picture ->
             val live = l[0] as app.kiln.chat.LiveReply?
             val engine = l[1] as EngineState
             @Suppress("UNCHECKED_CAST") val transfers = l[2] as Map<String, TransferState>
@@ -113,6 +119,7 @@ class KilnApp : Application() {
             val mediaBusy = l[4] as String?
             when {
                 build?.running == true -> "Building: ${build.task.name}"
+                picture != null -> picture
                 live != null -> if (live.phase.startsWith("Loading")) live.phase else "Writing a reply…"
                 mediaBusy != null -> mediaBusy
                 agentRun?.status == app.kiln.agent.RunStatus.Thinking -> "Coding agent is working…"
@@ -128,6 +135,7 @@ class KilnApp : Application() {
         chat.stop()
         agent.stop()
         engine.stop()
+        if (::imageGen.isInitialized) imageGen.stop()
         if (::media.isInitialized) mediaJobs.forEach { it.cancel() }
         if (::builds.isInitialized) builds.stop()
     }

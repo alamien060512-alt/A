@@ -4,8 +4,8 @@ All of these ran in the cloud build container (x86_64 Linux, JDK 21). **No test 
 
 | Suite | Command | Result |
 |---|---|---|
-| Core (pure Kotlin) | `./gradlew :core:test` | 56 passed, 0 failed |
-| App JVM tests (Robolectric) | `./gradlew :app:testDebugUnitTest` | 25 passed, 0 failed |
+| Core (pure Kotlin) | `./gradlew :core:test` | 63 passed, 0 failed |
+| App JVM tests (Robolectric) | `./gradlew :app:testDebugUnitTest` | 30 passed, 0 failed |
 | Native bridge (host build, real models) | `llama/hosttest/run.sh` | 35 checks passed, including vision |
 | Release APK (R8) | `./gradlew :app:assembleRelease` | builds; contains the CPU variants, `libggml-opencl.so`, `libggml-hexagon.so` and the HTP skels v73–v85 |
 
@@ -23,6 +23,13 @@ All of these ran in the cloud build container (x86_64 Linux, JDK 21). **No test 
 - **Chat features:** the identity line ("Kiln, developed by imhungry1480") is in every system prompt; an attached spreadsheet's passages are added to the model's view of the question while the saved message stays the plain question; "Create picture" goes through `/images/generations` and stores a PNG on the reply, or asks the model to draw SVG when no image provider is set.
 - **Drawing (native graphics):** an SVG renders to the expected pixels; Word and Excel exports read back through Kiln's own document reader. PDF export can't run under Robolectric (no native PDF writer), so it is verified only on a device.
 - **Screenshots:** the wide dark and narrow light layouts render, including a streaming reply.
+
+## Picture engine host test (`sdimage/hosttest`)
+
+Real SD-Turbo checkpoint, x86 server with 4 cores (not the tablet): a missing model fails cleanly; the model loads in about 1.6 s;
+a 512x512 picture with 2 steps takes about 89 s and is a real, photo-like image (checked by eye and by pixel statistics); the same
+seed repeats exactly and another seed differs; Stop ends generation within a sampling step; a fresh model works after a Stop.
+The Android arm64 library builds and exports only its 7 JNI functions (no ggml symbols). Speed on the Pad is not measured yet.
 
 ## What the native host test covers
 

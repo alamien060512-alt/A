@@ -46,6 +46,9 @@ Nothing has been run on the Xiaomi Pad 8 by the developer yet; GPU/NPU accelerat
 | Chat | Real files from requests (zip, PDF, Word, Excel, CSV, text) as file cards | Tested | Request detection and file building tested; PDF needs a device |
 | Chat | Blurred progressive preview while a drawing is written | Tested | Partial SVG completion tested; animation UI not yet run on a device |
 | Chat | Picture requests typed as plain chat go to an image maker (asks before turning on Cloud) | Tested | Request detection tested; dialog UI not yet run on a device |
+| Images | On-device picture model (SD-Turbo via stable-diffusion.cpp, CPU) | Tested | Host test with the real model: loads, makes a 512x512 picture, same seed repeats, Stop works, reload works. arm64 library builds; speed on the Pad unmeasured |
+| Images | Picture model in Get models (2 GB, SHA-256 verified) and quality setting | Tested | Catalog and routing tested; download UI not yet run on a device |
+| Chat | Create picture uses the on-device model, with step progress and Stop | Tested | Routing tested with a stand-in generator; progress UI not yet run on a device |
 | Images | Free online image maker (Pollinations), blocked unless Cloud is allowed | Implemented | Gating and image checks tested against a local fake server; the live service is untested |
 | Chat | Date-grouped chat list, scroll-to-latest, Enter to send, bundled Inter font | Implemented | Screenshots checked; not run on a device |
 | Chat | Export an answer as Word, Excel, text or .zip | Tested | Round-tripped through the document reader |

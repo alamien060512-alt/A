@@ -6,7 +6,7 @@ LAN or cloud servers are used only when you add one, allow its location, and pic
 
 **Status:** all 12 phases are built. That covers local inference on the CPU, Adreno GPU (OpenCL) or Hexagon NPU; chat with
 attachments; the coding agent, editor, terminal and Git; documents, images, audio and video; MCP; automation; and the
-build manager. Image generation goes through a LAN or cloud server only, and video generation is not offered.
+build manager. Pictures can be made on the device (SD-Turbo, CPU), by a free online maker, or by your own LAN/cloud provider; video generation is not offered.
 [docs/FEATURE_MATRIX.md](docs/FEATURE_MATRIX.md) is the exact list.
 **Nothing has been run on a real device by the developer yet**, and GPU/NPU acceleration in particular needs confirming on the Pad.
 
@@ -15,8 +15,8 @@ build manager. Image generation goes through a LAN or cloud server only, and vid
 ```bash
 git clone --recursive <repo>        # llama.cpp is a submodule (third_party/llama.cpp)
 cd studio-app
-./gradlew :core:test                # 56 pure-Kotlin tests; needs only a JDK 17+
-./gradlew :app:testDebugUnitTest    # 25 Robolectric tests (chat, agent, media, MCP, builds, automation)
+./gradlew :core:test                # 63 pure-Kotlin tests; needs only a JDK 17+
+./gradlew :app:testDebugUnitTest    # 30 Robolectric tests (chat, agent, media, MCP, builds, automation)
 ./gradlew :app:assembleDebug        # needs Android SDK 35, NDK 27.2.12479018, CMake 3.31.6 (GPU/NPU: see docs/BUILDING.md)
 ./gradlew :app:assembleRelease      # minified; uses keystore.properties if present, else the debug key
 llama/hosttest/run.sh               # builds llama.cpp + the JNI bridge for your PC and runs 24 checks with real models

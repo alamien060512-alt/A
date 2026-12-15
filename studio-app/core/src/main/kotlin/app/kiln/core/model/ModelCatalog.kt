@@ -1,6 +1,6 @@
 package app.kiln.core.model
 
-enum class ModelUse { Coding, General, Reasoning, Vision, Audio, Projector }
+enum class ModelUse { Coding, General, Reasoning, Vision, Audio, Projector, Image }
 
 /** What a model can take as input once its projector (if any) is installed. */
 enum class MediaInput { Image, Audio }
@@ -29,11 +29,17 @@ data class CatalogModel(
     val media: Set<MediaInput> = emptySet(),
 ) {
     val isProjector get() = projectorFor != null
+    /** A picture-making (diffusion) model, run by the image engine rather than the chat engine. */
+    val isImage get() = use == ModelUse.Image
     val url: String get() = "https://huggingface.co/$repo/resolve/main/$file"
 }
 
 object ModelCatalog {
     val models = listOf(
+        CatalogModel("sd-turbo", "Stable Diffusion", "SD-Turbo (makes pictures)", "Green-Sky/SD-Turbo-GGUF",
+            "sd_turbo-f16-q8_0.gguf", 2_023_745_376, "d50be7655f0a554cf8041c145d88b210bd5f3c545423119dee62ae08cae51580",
+            "f16 + q8_0", "Stability AI licence (see its model card before commercial use)", ModelUse.Image,
+            "Makes real pictures on this device, privately, in about a minute. Needs about 4 GB of free memory."),
         CatalogModel("qwen25-coder-1.5b", "Qwen", "Qwen2.5 Coder 1.5B Instruct", "Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF",
             "qwen2.5-coder-1.5b-instruct-q4_k_m.gguf", 1_117_320_768, "cc324af070c2ecbfd324a30884d2f951a7ff756aba85cb811a6ec436933bb046",
             "Q4_K_M", "Apache-2.0", ModelUse.Coding, "Fast coding model; good first download."),

@@ -310,16 +310,19 @@ private fun ImageGeneration(app: KilnApp, targets: List<ModelTarget>) {
             "(for example a LocalAI, ComfyUI bridge or stable-diffusion.cpp server on your PC). The processing mode still applies.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            val device = app.models.images.collectAsState().value.isNotEmpty()
+            FilterChip(saved == MediaService.Device, { app.media.imageProviderRef = MediaService.Device }, enabled = device,
+                label = { Text(if (device) "On this device (SD-Turbo)" else "On this device (download in Get models)") })
             FilterChip(saved == MediaService.Pollinations, { app.media.imageProviderRef = MediaService.Pollinations }, label = { Text("Free online maker (Pollinations)") })
             if (saved != null) TextButton({ app.media.imageProviderRef = null }) { Text("Use drawing instead") }
         }
         Text("The free online maker sends your picture description to image.pollinations.ai. Settings › Network must allow Cloud.", style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (providers.isEmpty() && saved != MediaService.Pollinations) { EmptyNote("Or add a LAN/cloud provider that offers /images/generations in Settings › Network."); return@Panel }
-        if (saved == MediaService.Pollinations) {
+        if (providers.isEmpty() && saved != MediaService.Pollinations && saved != MediaService.Device) { EmptyNote("Or add a LAN/cloud provider that offers /images/generations in Settings › Network."); return@Panel }
+        if (saved == MediaService.Pollinations || saved == MediaService.Device) {
             Question(prompt, { prompt = it }, "Describe the image…", prompt.isNotBlank() && !busy, "Generate") {
                 busy = true; error = null
-                scope.launch { runCatching { app.media.generateImage(MediaService.Pollinations, prompt.trim(), size) }.fold({ result = it }, { error = it.message }); busy = false }
+                scope.launch { runCatching { app.media.generateImage(saved!!, prompt.trim(), size) }.fold({ result = it }, { error = it.message }); busy = false }
             }
         }
         if (providers.isEmpty()) return@Panel

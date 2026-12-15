@@ -33,6 +33,8 @@ data class InstalledModel(
     val ref: String get() = "local:${file.name}"
     /** A vision/audio projector (mmproj, architecture "clip"), not a model you can chat with. */
     val isProjector: Boolean get() = catalog?.isProjector == true || info?.architecture == "clip" || file.name.startsWith("mmproj")
+    /** A picture-making model (run by the image engine, never offered for chat). */
+    val isImage: Boolean get() = catalog?.isImage == true
 }
 
 sealed interface TransferState {
@@ -69,6 +71,9 @@ class ModelRepository(private val context: Context, private val scope: Coroutine
     private val _installed = MutableStateFlow<List<InstalledModel>>(emptyList())
     /** Models that can generate text (projectors excluded). */
     val installed: StateFlow<List<InstalledModel>> = _installed.asStateFlow()
+    private val _images = MutableStateFlow<List<InstalledModel>>(emptyList())
+    /** Installed picture models. */
+    val images: StateFlow<List<InstalledModel>> = _images.asStateFlow()
     private val pairs = context.getSharedPreferences("projectors", Context.MODE_PRIVATE)
 
     /** The projector for [m]: the one paired by hand, else the catalog's own. */
@@ -104,13 +109,16 @@ class ModelRepository(private val context: Context, private val scope: Coroutine
         val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".gguf") }.orEmpty().sortedBy { it.name.lowercase() }
         _all.value = files.map { f ->
             val key = "${f.name}:${f.length()}:${f.lastModified()}"
-            val (info, err) = headerCache.getOrPut(key) {
+            val cat = ModelCatalog.models.firstOrNull { it.file == f.name }
+            // A picture model's GGUF has no language-model header to read.
+            val (info, err) = if (cat?.isImage == true) (null to null) else headerCache.getOrPut(key) {
                 runCatching { FileInputStream(f).use { GgufReader.read(it) } }
                     .fold({ it to null }, { null to (it.message ?: "Unreadable GGUF header") })
             }
-            InstalledModel(f, f.length(), info, err, ModelCatalog.models.firstOrNull { it.file == f.name })
+            InstalledModel(f, f.length(), info, err, cat)
         }
-        _installed.value = _all.value.filterNot { it.isProjector }
+        _installed.value = _all.value.filterNot { it.isProjector || it.isImage }
+        _images.value = _all.value.filter { it.isImage }
     }
 
     fun usedBytes() = all.value.sumOf { it.bytes }
