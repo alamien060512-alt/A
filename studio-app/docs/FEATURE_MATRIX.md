@@ -37,7 +37,7 @@ Nothing has been run on the Xiaomi Pad 8 by the developer yet; GPU/NPU accelerat
 | Providers | Keystore-encrypted API keys | Implemented | Needs a device to verify |
 | Providers | Daily request/token limits and usage | Tested | Limit rules unit-tested |
 | Chat | Messages kept when a conversation is updated | Tested | Fix: REPLACE had cascaded deletes |
-| Chat | Save code from replies as files, a .zip or a new project | Tested | File naming and zip unit-tested; dialog not yet run |
+| Chat | Save code from replies as files, a .zip or a new project | Tested | File naming and zip unit-tested; save dialog UI not yet run |
 | Chat | Image attachments and document text in chat | Tested | Provider path tested; local vision path host-tested |
 | Agent | Coding agent with approvals, diffs and undo | Tested | Scripted model behind a fake LAN server |
 | Agent | Project-scoped filesystem | Tested |  |

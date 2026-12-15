@@ -39,7 +39,7 @@ object FeatureMatrix {
         Feature("Providers", "Keystore-encrypted API keys", FeatureStatus.Implemented, "Needs a device to verify"),
         Feature("Providers", "Daily request/token limits and usage", FeatureStatus.Tested, "Limit rules unit-tested"),
         Feature("Chat", "Messages kept when a conversation is updated", FeatureStatus.Tested, "Fix: REPLACE had cascaded deletes"),
-        Feature("Chat", "Save code from replies as files, a .zip or a new project", FeatureStatus.Tested, "File naming and zip unit-tested; dialog not yet run"),
+        Feature("Chat", "Save code from replies as files, a .zip or a new project", FeatureStatus.Tested, "File naming and zip unit-tested; save dialog UI not yet run"),
         Feature("Chat", "Image attachments and document text in chat", FeatureStatus.Tested, "Provider path tested; local vision path host-tested"),
         Feature("Agent", "Coding agent with approvals, diffs and undo", FeatureStatus.Tested, "Scripted model behind a fake LAN server"),
         Feature("Agent", "Project-scoped filesystem", FeatureStatus.Tested),
