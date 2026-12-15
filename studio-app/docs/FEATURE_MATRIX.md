@@ -54,6 +54,11 @@ Nothing has been run on the Xiaomi Pad 8 by the developer yet; GPU/NPU accelerat
 | Chat | Export an answer as Word, Excel, text or .zip | Tested | Round-tripped through the document reader |
 | Chat | Export an answer as PDF | Implemented | Android PdfDocument; Robolectric can't write PDFs, so verify on a device |
 | Chat | Dictation and read-aloud in chat | Implemented | System speech recogniser and TTS engine |
+| Chat | Website builder: the model writes the content, Kiln designs the site (8 themes, dark mode, mobile menu, works offline) | Tested | Run on the real Qwen2.5 Coder 1.5B and Qwen2.5 0.5B; rendered in Chromium at desktop and phone widths; preview card UI not yet run on a device |
+| Chat | Change a built site by asking (colours, sections, titles) | Tested | Edit flow tested end to end with a stand-in model |
+| Chat | Tolerant reading of small-model JSON (missing commas, comments, cut-off output, copied placeholders) | Tested | Cases taken from real model output |
+| Images | Picture engine in its own process (crash or low-memory kill cannot close the app) | Tested | Message protocol tested; a real low-memory kill needs a device |
+| Foundation | Reports why Kiln closed unexpectedly (Android exit reason, native trace, Java stack) | Implemented | Reads ApplicationExitInfo; needs a device to see a real report |
 | Chat | Save code from replies as files, a .zip or a new project | Tested | File naming and zip unit-tested; save dialog UI not yet run |
 | Chat | Sandboxed preview of HTML/CSS/JS and SVG from replies | Implemented | Page assembly tested; WebView needs a device |
 | Chat | Image attachments and document text in chat | Tested | Provider path tested; local vision path host-tested |

@@ -651,6 +651,8 @@ private fun MessageItem(app: KilnApp, c: ConversationEntity, m: MessageEntity, t
             }
         } else {
             if (content.isNotEmpty()) MarkdownText(content, streaming = liveText != null)
+            val site = remember(m.id, m.content) { app.chat.site(m.id) }
+            if (site != null && liveText == null) SiteCard(app, site, onPreview)
             val made = remember(m.id, m.content) { app.chat.files(m.id) }
             made.forEach { f -> FileCard(f, onPreview) }
             val pics = remember(m.id, m.content) { app.chat.images(m.id) }
@@ -882,7 +884,8 @@ private fun PreviewDialog(html: String, onDismiss: () -> Unit) {
                         settings.javaScriptCanOpenWindowsAutomatically = false
                         settings.setSupportMultipleWindows(false)
                         webViewClient = object : android.webkit.WebViewClient() {
-                            override fun shouldOverrideUrlLoading(v: android.webkit.WebView, r: android.webkit.WebResourceRequest) = true
+                            // Only jumps within the page (#section) are allowed; every other link stays inside the sandbox.
+                            override fun shouldOverrideUrlLoading(v: android.webkit.WebView, r: android.webkit.WebResourceRequest) = !r.url.toString().startsWith("https://kiln.preview/#")
                             override fun shouldInterceptRequest(v: android.webkit.WebView, r: android.webkit.WebResourceRequest): android.webkit.WebResourceResponse? =
                                 if (r.url.scheme == "data" || r.url.toString() == "about:blank" || r.url.toString().startsWith("https://kiln.preview/")) null
                                 else android.webkit.WebResourceResponse("text/plain", "utf-8", java.io.ByteArrayInputStream(ByteArray(0)))
@@ -951,6 +954,43 @@ private fun ThinkingDots() {
         repeat(3) { i ->
             val a by t.animateFloat(0.25f, 1f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(600, delayMillis = i * 150), androidx.compose.animation.core.RepeatMode.Reverse), label = "d$i")
             Box(Modifier.size(9.dp).clip(androidx.compose.foundation.shape.CircleShape).background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = a)))
+        }
+    }
+}
+
+
+/** A website Kiln built from the chat: see it, or turn it into a project to keep editing. */
+@Composable
+private fun SiteCard(app: KilnApp, files: List<CodeFile>, onPreview: (String) -> Unit) {
+    val title = remember(files) { Regex("<title>(.*?)</title>", RegexOption.DOT_MATCHES_ALL).find(files.firstOrNull { it.path == "index.html" }?.content.orEmpty())?.groupValues?.get(1)?.replace("&amp;", "&")?.trim().orEmpty().ifBlank { "Website" } }
+    var note by remember(files) { mutableStateOf<String?>(null) }
+    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainer, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.widthIn(max = 520.dp).fillMaxWidth()) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.primary, modifier = Modifier.size(44.dp)) {
+                    Box(contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Language, null, tint = MaterialTheme.colorScheme.onPrimary) }
+                }
+                Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                    Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("Website · ${files.size} files · works offline", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                androidx.compose.material3.Button({ CodeFiles.previewHtml(files)?.let(onPreview) }) { Icon(Icons.Outlined.PlayArrow, null, Modifier.size(18.dp)); Text("  Preview") }
+                OutlinedButton({
+                    note = runCatching {
+                        var name = title.replace(Regex("[^A-Za-z0-9._ -]"), "").trim().take(40).ifBlank { "website" }
+                        var n = 2
+                        while (java.io.File(app.projects.base, name).exists()) name = "${name.take(36)} ${n++}"
+                        val p = app.projects.create(name, "empty")
+                        files.forEach { p.fs.write(it.path, it.content) }
+                        app.projects.current.value = p.name
+                        "Saved as the project “${p.name}”. Open it in Code Editor or Coding Agent to keep editing."
+                    }.getOrElse { "Could not create the project: ${it.message}" }
+                }) { Text("Open as a project") }
+            }
+            note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
         }
     }
 }

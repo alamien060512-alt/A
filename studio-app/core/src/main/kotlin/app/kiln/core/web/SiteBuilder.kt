@@ -15,12 +15,19 @@ object SiteBuilder {
 
     fun esc(s: String): String = buildString { for (c in s) when (c) { '&' -> append("&amp;"); '<' -> append("&lt;"); '>' -> append("&gt;"); '"' -> append("&quot;"); '\'' -> append("&#39;"); else -> append(c) } }
 
+    /** A short menu label: the section's own title if it is short, else the usual name for that kind of section. */
+    fun navLabel(s: SiteSection): String {
+        val t = s.title.trim()
+        if (t.length <= 18) return t
+        return SiteVisuals.title("", s.type).ifBlank { t.split(" ").take(2).joinToString(" ") }
+    }
+
     private fun slug(s: String, i: Int) = s.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').ifBlank { "section" }.take(24) + "-$i"
 
     private fun html(spec: SiteSpec, year: Int): String {
         val ids = spec.sections.mapIndexed { i, s -> slug(s.title.ifBlank { s.type }, i) }
         val navItems = spec.sections.mapIndexedNotNull { i, s ->
-            if (s.type == "hero" || s.type == "cta" || s.title.isBlank()) null else "<a href=\"#${ids[i]}\">${esc(s.title.take(22))}</a>"
+            if (s.type == "hero" || s.type == "cta" || s.title.isBlank()) null else "<a href=\"#${ids[i]}\">${esc(navLabel(s))}</a>"
         }.take(5)
         val contactId = spec.sections.indices.firstOrNull { spec.sections[it].type == "contact" }?.let { ids[it] }
         val aboutId = spec.sections.indices.firstOrNull { spec.sections[it].type != "hero" }?.let { ids[it] }
@@ -38,7 +45,7 @@ object SiteBuilder {
 <header class="nav" id="top">
   <a class="brand" href="#top"><span class="logo">${esc(spec.emoji)}</span><span>${esc(spec.title)}</span></a>
   <nav id="menu" aria-label="Main">${navItems.joinToString("")}${if (contactId != null) "<a class=\"pill\" href=\"#$contactId\">Contact</a>" else ""}</nav>
-  <button class="icon-btn" id="mode" aria-label="Switch light and dark">◐</button>
+  <button class="icon-btn" id="mode" aria-label="Switch light and dark">🌓</button>
   <button class="icon-btn burger" id="burger" aria-label="Menu" aria-expanded="false">☰</button>
 </header>
 <main>
@@ -181,22 +188,25 @@ h1{font-size:clamp(2.4rem,6vw,4.4rem);font-weight:800}h2{font-size:clamp(1.8rem,
 .form input:focus,.form textarea:focus{outline:none;border-color:var(--p1);box-shadow:0 0 0 4px color-mix(in srgb,var(--p1) 20%,transparent)}.form-note{color:var(--muted);font-size:.9rem;min-height:1.2em}
 .cta{padding:clamp(3.5rem,8vw,5.5rem) 0;text-align:center;color:#fff;background:linear-gradient(135deg,var(--p1),var(--p2))}.cta h2{color:#fff}.cta p{opacity:.92;margin:.5rem auto 1.6rem;max-width:52ch;font-size:1.1rem}
 .footer{border-top:1px solid var(--line);padding:2.2rem 0;background:var(--bg)}.foot{display:flex;justify-content:space-between;gap:1rem;flex-wrap:wrap;font-size:.95rem}
-.reveal{opacity:0;transform:translateY(24px);transition:opacity .7s ease,transform .7s ease}.reveal.in{opacity:1;transform:none}
+/* Sections only start hidden when scripts run (class "js"), so the page is never blank without them. */
+.js .reveal{opacity:0;transform:translateY(24px);transition:opacity .7s ease,transform .7s ease}.js .reveal.in{opacity:1;transform:none}
 @media (max-width:760px){.burger{display:block}#menu{position:absolute;left:0;right:0;top:100%;flex-direction:column;align-items:stretch;padding:.6rem 4%;background:var(--bg);border-bottom:1px solid var(--line);display:none}
 #menu.open{display:flex}#menu a{padding:.8rem 1rem}.contact{grid-template-columns:1fr}.menu{grid-template-columns:1fr}body{font-size:16px}}
-@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.reveal{opacity:1;transform:none}html{scroll-behavior:auto}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.js .reveal{opacity:1;transform:none}html{scroll-behavior:auto}}
 """
 
     private val JS = """
 (function () {
   var root = document.documentElement;
-  // Show sections as they scroll into view.
+  root.classList.add('js');
+  // Show sections as they scroll into view; whatever is still hidden after a few seconds is shown anyway.
   var els = document.querySelectorAll('.reveal');
   if ('IntersectionObserver' in window) {
     var io = new IntersectionObserver(function (entries) {
       entries.forEach(function (e) { if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); } });
-    }, { threshold: 0.12 });
+    }, { threshold: 0.05 });
     els.forEach(function (el) { io.observe(el); });
+    setTimeout(function () { els.forEach(function (el) { el.classList.add('in'); }); }, 4000);
   } else { els.forEach(function (el) { el.classList.add('in'); }); }
 
   // Mobile menu.

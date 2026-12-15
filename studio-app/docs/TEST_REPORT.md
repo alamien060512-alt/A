@@ -4,8 +4,8 @@ All of these ran in the cloud build container (x86_64 Linux, JDK 21). **No test 
 
 | Suite | Command | Result |
 |---|---|---|
-| Core (pure Kotlin) | `./gradlew :core:test` | 63 passed, 0 failed |
-| App JVM tests (Robolectric) | `./gradlew :app:testDebugUnitTest` | 30 passed, 0 failed |
+| Core (pure Kotlin) | `./gradlew :core:test` | 73 passed, 0 failed |
+| App JVM tests (Robolectric) | `./gradlew :app:testDebugUnitTest` | 33 passed, 0 failed |
 | Native bridge (host build, real models) | `llama/hosttest/run.sh` | 35 checks passed, including vision |
 | Release APK (R8) | `./gradlew :app:assembleRelease` | builds; contains the CPU variants, `libggml-opencl.so`, `libggml-hexagon.so` and the HTP skels v73–v85 |
 
@@ -30,6 +30,13 @@ Real SD-Turbo checkpoint, x86 server with 4 cores (not the tablet): a missing mo
 a 512x512 picture with 2 steps takes about 89 s and is a real, photo-like image (checked by eye and by pixel statistics); the same
 seed repeats exactly and another seed differs; Stop ends generation within a sampling step; a fresh model works after a Stop.
 The Android arm64 library builds and exports only its 7 JNI functions (no ggml symbols). Speed on the Pad is not measured yet.
+
+## Website builder, checked against real models
+
+Qwen2.5-Coder-1.5B (the tablet's model) and Qwen2.5-0.5B were given the real site prompt on this server (about 35 s and 26 s, 2,000 to 3,200
+characters of output). Both wrote the right shape but with typical small-model slips: a missing comma, `"..."` as a section title, the
+word `cake` as an icon, a copied list of themes. The reader keeps what it can read and fills the rest in; the 1.5B output became a
+complete 9-section site, rendered in Chromium at 1280 px and 390 px wide, in light and dark, with no console errors.
 
 ## What the native host test covers
 

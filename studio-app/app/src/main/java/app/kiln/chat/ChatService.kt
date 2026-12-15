@@ -145,6 +145,12 @@ class ChatService(
     fun files(messageId: String): List<java.io.File> =
         java.io.File(dirOf(messageId), "files").listFiles().orEmpty().sortedBy { it.name }
 
+    /** The website Kiln built for a reply (index.html, style.css, script.js), if any. */
+    fun site(messageId: String): List<app.kiln.core.text.CodeFile>? =
+        java.io.File(dirOf(messageId), "site").listFiles().orEmpty().sortedBy { it.name }.map { app.kiln.core.text.CodeFile(it.name, it.readText()) }.takeIf { it.isNotEmpty() }
+
+    private fun siteJson(messageId: String): String? = java.io.File(dirOf(messageId), "site.json").takeIf { it.exists() }?.readText()
+
     fun videoNote(messageId: String): String? = java.io.File(dirOf(messageId), "video.txt").takeIf { it.exists() }?.readText()
     fun createKind(messageId: String): String? = java.io.File(dirOf(messageId), "create.txt").takeIf { it.exists() }?.readText()?.trim()
 
@@ -230,11 +236,18 @@ class ChatService(
         val kind = createKind(parentUserId)
         val userDocs = withContext(Dispatchers.IO) { history.filter { it.role == Role.User.wire }.flatMap { docs(it.id) } }
         val videoNote = videoNote(parentUserId)
+        val lastRequest = history.lastOrNull { it.role == Role.User.wire }?.content.orEmpty()
+        // A website: the model writes only the content (JSON); Kiln designs and builds the page.
+        val currentSite = history.lastOrNull { it.role == Role.Assistant.wire && siteJson(it.id) != null }?.let { siteJson(it.id) }
+        val siteEdit = kind == null && media.isEmpty() && app.kiln.core.web.SiteIntent.wantsSiteEdit(lastRequest, currentSite != null)
+        val siteMode = kind == null && media.isEmpty() && (siteEdit || app.kiln.core.web.SiteIntent.wantsNewSite(lastRequest))
         /** The last user message as the model should see it: video note, drawing request and document passages added. */
         fun decorate(msgs: List<PromptMessage>, docBudget: Int): List<PromptMessage> {
             val i = msgs.indexOfLast { it.role == Role.User }
             if (i < 0) return msgs
             val q = msgs[i].content
+            if (siteMode) return msgs.toMutableList().also { it[i] = PromptMessage(Role.User,
+                if (siteEdit) app.kiln.core.web.SiteInstruction.edit(q, currentSite.orEmpty()) else app.kiln.core.web.SiteInstruction.create(q)) }
             val parts = ArrayList<String>()
             videoNote?.let { parts += it }
             Retrieval.chatContext(userDocs, q, docBudget)?.let { parts += it }
@@ -277,9 +290,9 @@ class ChatService(
             // At most ~12 UI updates a second: re-rendering on every token made long replies freeze the screen.
             if (now - lastEmit >= 80 || phase != lastPhase) {
                 lastEmit = now; lastPhase = phase
-                _live.value = LiveReply(conversationId, replyId, text.toString(), location, phase)
+                _live.value = LiveReply(conversationId, replyId, if (siteMode) "" else text.toString(), location, if (siteMode && !phase.startsWith("Loading")) "Designing your website…" else phase)
             }
-            if (now - lastSave > 1500) { lastSave = now; dao.upsert(base.copy(content = text.toString(), finishReason = "interrupted")) }
+            if (now - lastSave > 1500) { lastSave = now; dao.upsert(base.copy(content = if (siteMode) "" else text.toString(), finishReason = "interrupted")) }
         }
 
         try {
@@ -293,7 +306,8 @@ class ChatService(
                 val loaded = inference.ensureLoaded(model, availableRam())
                 base = base.copy(modelLabel = "${model.name} · ${loaded.backend.substringBefore(" — ").substringBefore(" (")}" +
                     (inference.cpuReason(loaded)?.let { " ($it)" } ?: ""))
-                val maxTokens = s[Settings.maxTokens].toInt()
+                // A whole site's content needs more room than a chat answer.
+                val maxTokens = s[Settings.maxTokens].toInt().let { if (siteMode) maxOf(it, 2400) else it }
                 val budget = loaded.context - maxTokens.coerceAtMost(loaded.context / 2)
                 if (media.isNotEmpty()) {
                     _live.value = LiveReply(conversationId, replyId, "", location, "Loading image encoder…")
@@ -338,7 +352,7 @@ class ChatService(
                 val t0 = System.currentTimeMillis()
                 var done: RemoteEvent.Done? = null
                 providers.client.streamChat(provider.baseUrl, providers.key(provider.id), provider.model, sent, RemoteSampling(
-                    temperature = s[Settings.temperature] / 100f, topP = s[Settings.topP] / 100f, maxTokens = s[Settings.maxTokens].toInt(),
+                    temperature = s[Settings.temperature] / 100f, topP = s[Settings.topP] / 100f, maxTokens = s[Settings.maxTokens].toInt().let { if (siteMode) maxOf(it, 2400) else it },
                     seed = s[Settings.seed].takeIf { it >= 0 },
                     stop = s[Settings.stopSequences].split(',').map { it.trim() }.filter { it.isNotEmpty() },
                 ), media.map { OpenAiCompatibleClient.Attachment("image/jpeg", it) }).collect { ev ->
@@ -356,9 +370,14 @@ class ChatService(
                 base = base.copy(promptTokens = pt, generatedTokens = ct, tokensPerSecond = if (secs > 0) ct / secs else null,
                     finishReason = (d?.finishReason ?: "stop") + if (estimated) ",estimated-tokens" else "")
             }
-            val request = history.lastOrNull { it.role == Role.User.wire }?.content.orEmpty()
-            withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) { ReplyFiles.build(request, text.toString(), java.io.File(dirOf(replyId), "files")) }
-            saveFinal(base.copy(content = text.toString()))
+            val request = lastRequest
+            if (siteMode) {
+                val summary = withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) { buildSite(replyId, request, text.toString(), siteEdit) }
+                saveFinal(base.copy(content = summary))
+            } else {
+                withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) { ReplyFiles.build(request, text.toString(), java.io.File(dirOf(replyId), "files")) }
+                saveFinal(base.copy(content = text.toString()))
+            }
         } catch (e: CancellationException) {
             saveFinal(base.copy(content = text.toString(), finishReason = "stopped"))
         } catch (e: Exception) {
@@ -367,6 +386,26 @@ class ChatService(
             inference.busy = false
             inference.touch()
             _live.value = null
+        }
+    }
+
+    /** Reads the model's JSON, builds the site files and a .zip beside them, and returns the message to show. */
+    private fun buildSite(replyId: String, request: String, reply: String, edited: Boolean): String {
+        val readable = app.kiln.core.web.SiteSpec.readObject(reply)?.optJSONArray("sections") != null
+        val spec = app.kiln.core.web.SiteSpec.parse(reply, request)
+        val files = app.kiln.core.web.SiteBuilder.build(spec)
+        val d = dirOf(replyId)
+        java.io.File(d, "site").apply { deleteRecursively(); mkdirs() }.let { dir -> files.forEach { java.io.File(dir, it.path).writeText(it.content) } }
+        java.io.File(d, "site.json").writeText(spec.toJson())
+        java.io.File(d, "files").apply { mkdirs() }.let { dir ->
+            java.io.File(dir, ReplyFiles.title("# ${spec.title}", spec.title) + ".zip").outputStream().use { app.kiln.core.text.CodeFiles.zip(files, it) }
+        }
+        val sections = spec.sections.count { it.type != "hero" }
+        return buildString {
+            append(if (edited) "I updated **${spec.title}**. " else "I built **${spec.title}**: a ${spec.theme}-themed website with ${sections + 1} sections. ")
+            append("Tap **Preview** to see it, or save the .zip. ")
+            append("To change it just tell me, for example “make it dark blue”, “add a pricing section” or “change the title to …”.")
+            if (!readable) append("\n\n_I couldn't read the design the model wrote, so I used a standard layout built from your request._")
         }
     }
 

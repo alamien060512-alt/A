@@ -31,40 +31,41 @@ data class SiteSpec(val title: String, val tagline: String, val theme: String, v
         val themes = listOf("aurora", "sunset", "forest", "ocean", "midnight", "rose", "mono", "gold")
         val types = setOf("hero", "features", "about", "menu", "pricing", "products", "testimonials", "gallery", "faq", "contact", "cta", "steps")
 
-        /** The JSON object in [reply], however the model wrapped or cut it; null if there is none. */
-        fun extractJson(reply: String): String? {
-            val start = reply.indexOf('{')
-            if (start < 0) return null
-            return JsonRepair.complete(reply.substring(start).replace(Regex("^```(?:json)?\\s*", RegexOption.MULTILINE), "").replace("```", ""))
-        }
+        /** The JSON object in [reply], however the model wrapped, broke or cut it; null if there is none. */
+        fun readObject(reply: String): JSONObject? = LenientJson.parseObject(reply)
 
         /** Reads what a model wrote. Never fails: missing or broken parts fall back to sensible defaults built from [request]. */
-        fun parse(reply: String, request: String): SiteSpec {
-            val obj = extractJson(reply)?.let { runCatching { JSONObject(it) }.getOrNull() }
-            return from(obj, request)
-        }
+        fun parse(reply: String, request: String): SiteSpec = from(readObject(reply), request)
+
 
         fun from(o: JSONObject?, request: String): SiteSpec {
             fun s(j: JSONObject?, k: String) = j?.optString(k, "")?.trim().orEmpty().replace(Regex("\\s+"), " ").take(400)
             val subject = Subject.of(request)
             val title = s(o, "title").ifBlank { subject.replaceFirstChar { it.uppercase() } }.take(60)
             val tagline = s(o, "tagline").ifBlank { "Welcome to $title" }
-            val theme = s(o, "theme").lowercase().takeIf { it in themes } ?: themes[Math.floorMod(title.lowercase().hashCode(), themes.size)]
-            val emoji = s(o, "emoji").ifBlank { "✨" }.take(8)
+            val theme = SiteVisuals.theme(s(o, "theme"), subject, title)
+            val emoji = SiteVisuals.icon(s(o, "emoji"), "$subject $title", 0)
             val secs = ArrayList<SiteSection>()
             o?.optJSONArray("sections")?.let { a ->
                 for (i in 0 until a.length()) {
                     val j = a.optJSONObject(i) ?: continue
                     val type = s(j, "type").lowercase().let { if (it in types) it else if (it.isEmpty()) "about" else "about" }
                     val items = ArrayList<SiteItem>()
+                    val priced = type in setOf("menu", "pricing", "products")
                     j.optJSONArray("items")?.let { ia ->
                         for (k in 0 until ia.length()) {
                             val it = ia.optJSONObject(k)
-                            if (it != null) items += SiteItem(s(it, "icon").take(8), s(it, "title").ifBlank { s(it, "name") }, s(it, "text").ifBlank { s(it, "description").ifBlank { s(it, "quote") } }, s(it, "price"), s(it, "tag").ifBlank { s(it, "role") })
-                            else if (ia.optString(k).isNotBlank()) items += SiteItem(title = ia.optString(k).take(120))
+                            if (it != null) {
+                                val itTitle = s(it, "title").ifBlank { s(it, "name") }
+                                var itText = s(it, "text").ifBlank { s(it, "description").ifBlank { s(it, "quote") } }
+                                var itPrice = s(it, "price")
+                                if (priced && itPrice.isBlank()) SiteVisuals.splitPrice(itText).let { (t, p) -> itText = t; itPrice = p }
+                                val wantsIcon = type in setOf("features", "steps", "menu", "pricing", "products", "gallery")
+                                items += SiteItem(if (wantsIcon) SiteVisuals.icon(s(it, "icon"), itTitle, k) else "", itTitle, itText, itPrice, s(it, "tag").ifBlank { s(it, "role") })
+                            } else if (ia.optString(k).isNotBlank()) items += SiteItem(title = ia.optString(k).take(120))
                         }
                     }
-                    val sec = SiteSection(type, s(j, "title").ifBlank { s(j, "heading") }, s(j, "text").ifBlank { s(j, "subtitle") }, items.take(12), s(j, "button"), s(j, "email"), s(j, "phone"), s(j, "address"))
+                    val sec = SiteSection(type, SiteVisuals.title(s(j, "title").ifBlank { s(j, "heading") }, type), s(j, "text").ifBlank { s(j, "subtitle") }, items.take(12), s(j, "button"), s(j, "email"), s(j, "phone"), s(j, "address"))
                     if (sec.title.isNotBlank() || sec.text.isNotBlank() || sec.items.isNotEmpty() || type == "hero") secs += sec
                 }
             }

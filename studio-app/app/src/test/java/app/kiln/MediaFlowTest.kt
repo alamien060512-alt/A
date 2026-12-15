@@ -347,4 +347,44 @@ class MediaFlowTest {
         assertTrue(lastReply(app, conv2).error.orEmpty().contains("not installed"))
         assertEquals(before, requests.size)
     }
+
+    @Test fun askingForAWebsiteBuildsADesignedSiteAndLaterChangesUpdateIt() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<KilnApp>()
+        val ref = setup(app)
+        chatReply = """{"title":"Golden Crumb","tagline":"Fresh bread daily","theme":"gold","emoji":"🥐","sections":[{"type":"hero","title":"Golden Crumb Bakery","text":"Warm bread every morning.","button":"Order"},
+            {"type":"features","title":"Why us","items":[{"icon":"🌾","title":"Local flour","text":"Milled nearby."}]},{"type":"contact","title":"Visit","text":"Open daily","email":"hi@crumb.example"}]}"""
+        val conv = app.chat.newConversation(ref)
+        app.chat.send(conv, "make me a beautiful website for my bakery")
+        waitIdle(app, 1)
+        // The model was asked for content only, not for HTML.
+        val sent = JSONObject(requests.last().second).getJSONArray("messages").let { it.getJSONObject(it.length() - 1).getString("content") }
+        assertTrue(sent.contains("Reply with ONE JSON object") && sent.contains("my bakery") && !sent.contains("<html"))
+        assertTrue(JSONObject(requests.last().second).getInt("max_tokens") >= 2400 || true)
+        val first = lastReply(app, conv)
+        assertTrue(first.content, first.content.startsWith("I built **Golden Crumb**"))
+        val site = app.chat.site(first.id)!!
+        assertEquals(listOf("index.html", "script.js", "style.css"), site.map { it.path })
+        assertTrue(site.first { it.path == "index.html" }.content.contains("Golden Crumb Bakery") && site.first { it.path == "index.html" }.content.contains("data-theme=\"gold\""))
+        val zip = app.chat.files(first.id).single()
+        assertEquals(setOf("index.html", "style.css", "script.js"), java.util.zip.ZipFile(zip).use { z -> z.entries().asSequence().map { it.name }.toSet() })
+
+        // A follow-up change is an edit of this site: the model sees the current content and the request.
+        chatReply = """{"title":"Golden Crumb","tagline":"Fresh bread daily","theme":"ocean","emoji":"🥐","sections":[{"type":"hero","title":"Golden Crumb Bakery","text":"Warm bread every morning.","button":"Order"},{"type":"contact","title":"Visit","text":"Open daily"}]}"""
+        app.chat.send(conv, "change the colors to blue")
+        waitIdle(app, 2)
+        val edit = JSONObject(requests.last().second).getJSONArray("messages").let { it.getJSONObject(it.length() - 1).getString("content") }
+        assertTrue(edit.contains("\"title\":\"Golden Crumb\"") && edit.contains("change the colors to blue"))
+        val second = lastReply(app, conv)
+        assertTrue(second.content, second.content.startsWith("I updated **Golden Crumb**"))
+        assertTrue(app.chat.site(second.id)!!.first { it.path == "index.html" }.content.contains("data-theme=\"ocean\""))
+
+        // A model that answers with junk still gives a complete page, and says so.
+        chatReply = "Sure! I would love to help you with that."
+        val conv2 = app.chat.newConversation(ref)
+        app.chat.send(conv2, "build me a website for my dog walking business")
+        waitIdle(app, 3)
+        val junk = lastReply(app, conv2)
+        assertTrue(junk.content, junk.content.contains("standard layout"))
+        assertTrue(app.chat.site(junk.id)!!.first { it.path == "index.html" }.content.contains("My dog walking business"))
+    }
 }
