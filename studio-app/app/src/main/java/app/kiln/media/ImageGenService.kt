@@ -9,9 +9,8 @@ import app.kiln.core.text.PicturePrompt
 import app.kiln.inference.InferenceController
 import app.kiln.models.InstalledModel
 import app.kiln.models.ModelRepository
-import app.kiln.sd.SdEngine
+import app.kiln.sd.SdClient
 import app.kiln.sd.SdRequest
-import app.kiln.sd.SdState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -38,7 +37,9 @@ class ImageGenService(
     private val settings: StateFlow<SettingsSnapshot>,
     private val outputDir: File,
 ) {
-    val engine = SdEngine()
+    /** The picture engine runs in its own process, so a crash or out-of-memory kill there cannot take Kiln down. */
+    private val client = SdClient(context)
+    @Volatile private var generating = false
     private val _busy = MutableStateFlow<String?>(null)
     /** Notification text while a picture is being made (for the foreground service). */
     val busy: StateFlow<String?> = _busy.asStateFlow()
@@ -58,22 +59,21 @@ class ImageGenService(
             val am = context.getSystemService(ActivityManager::class.java)
             val avail = ActivityManager.MemoryInfo().also(am::getMemoryInfo).availMem
             if (avail < 4_500_000_000L && inference.engine.loaded != null) { onProgress("Making room in memory…"); inference.unload() }
-            if (engine.loadedModel != model.file.absolutePath) onProgress("Loading the picture model (the first picture takes longer)…")
-            val pic = engine.generate(model.file.absolutePath, SdRequest(PicturePrompt.build(request), "", q.size, q.size, q.steps, 1.0f), inference.loadParams().threads) { step, steps ->
+            if (!client.isLoaded) onProgress("Loading the picture model (the first picture takes longer)…")
+            val out = File(outputDir, "image-${System.currentTimeMillis()}.png")
+            generating = true
+            return client.generate(model.file.absolutePath, SdRequest(PicturePrompt.build(request), "", q.size, q.size, q.steps, 1.0f), inference.loadParams().threads, out) { step, steps ->
                 // The decode of the finished picture reports progress too, with a different total.
                 onProgress(if (steps == q.steps) "on this device, step ${step.coerceAtLeast(1)} of $steps…" else "finishing the picture…")
             }
-            val file = withContext(Dispatchers.IO) {
-                File(outputDir, "image-${System.currentTimeMillis()}.png").also { f -> f.outputStream().use { pic.toBitmap().compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) } }
-            }
-            return file
         } finally {
+            generating = false
             _busy.value = null
-            idle = scope.launch { delay(4 * 60_000L); if (!engine.isBusy) engine.unload() }
+            // Let go of the picture process after a few idle minutes: that returns all of its memory.
+            idle = scope.launch { delay(4 * 60_000L); if (!generating) client.release() }
         }
     }
 
-    fun stop() = engine.stop()
-
-    val state: StateFlow<SdState> get() = engine.state
+    /** Ends the picture being made; the picture process exits at once. */
+    fun stop() = client.stop()
 }

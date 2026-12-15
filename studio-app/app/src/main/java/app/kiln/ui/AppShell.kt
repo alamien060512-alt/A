@@ -90,7 +90,10 @@ import app.kiln.ui.workspace.EditorScreen
 import app.kiln.ui.workspace.GitScreen
 import app.kiln.ui.workspace.ProjectsScreen
 import app.kiln.ui.workspace.TerminalScreen
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
+import app.kiln.diag.CrashReport
 import kotlinx.coroutines.launch
 
 val Destination.icon: ImageVector
@@ -146,6 +149,20 @@ fun AppShell(app: KilnApp, settings: SettingsSnapshot) {
     }
 
     BackHandler(enabled = current != Destination.Chat) { navigate(Destination.Chat) }
+
+    // If Kiln closed unexpectedly last time, say why (with a Copy button). Nothing leaves the device.
+    var crash by rememberSaveable { mutableStateOf<String?>(null) }
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    LaunchedEffect(Unit) { crash = withContext(Dispatchers.IO) { CrashReport.collect(app) } }
+    crash?.let { report ->
+        androidx.compose.material3.AlertDialog(onDismissRequest = { crash = null }, title = { Text("Kiln closed unexpectedly") }, text = {
+            Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Sorry about that. This explains what happened; copy it if you want to report the problem. It is not sent anywhere.", style = MaterialTheme.typography.bodyMedium)
+                androidx.compose.foundation.text.selection.SelectionContainer { Text(report, style = MaterialTheme.typography.bodySmall) }
+            }
+        }, confirmButton = { androidx.compose.material3.TextButton({ crash = null }) { Text("OK") } },
+            dismissButton = { androidx.compose.material3.TextButton({ clipboard.setText(androidx.compose.ui.text.AnnotatedString(report)) }) { Text("Copy report") } })
+    }
 
     Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
         BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {

@@ -76,6 +76,9 @@ class KilnApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // The picture engine's own process (":sd") only runs that service: no database, settings or services here.
+        app.kiln.diag.CrashReport.install(this)
+        if (getProcessName().endsWith(":sd")) return
         settingsRepo = SettingsRepository(this)
         val initial = runBlocking { settingsRepo.snapshot.first() }
         settings = settingsRepo.snapshot.stateIn(scope, SharingStarted.Eagerly, initial)

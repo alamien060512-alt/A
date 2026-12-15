@@ -82,6 +82,14 @@ abstract class ScreenshotBase {
         Thread.sleep(300); compose.waitForIdle()
         save("$prefix-chat-streaming")
         compose.onNodeWithText("Streaming", substring = true).assertExists()
+        // The picture-making screen (shimmer placeholder + step text), which must not crash while it animates.
+        live.value = LiveReply("c1", "a4", "", ProcessingLocation.Local, "Creating image — on this device, step 1 of 2…")
+        Thread.sleep(400); compose.waitForIdle()
+        save("$prefix-picture-live")
+        compose.onNodeWithText("Creating your picture", substring = true).assertExists()
+        live.value = LiveReply("c1", "a5", "", ProcessingLocation.Local, "Generating on device")   // the thinking dots
+        Thread.sleep(300); compose.waitForIdle()
+        save("$prefix-thinking")
         live.value = null
     }
 }
