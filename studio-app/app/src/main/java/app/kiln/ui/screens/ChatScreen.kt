@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -57,6 +58,8 @@ import app.kiln.core.AppBrand
 import app.kiln.core.docs.DocText
 import app.kiln.chat.MessageExport
 import app.kiln.media.Attached
+import app.kiln.media.MediaService
+import app.kiln.ui.components.ShimmerPicture
 import app.kiln.ui.components.SvgRender
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.Close
@@ -89,6 +92,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -100,6 +104,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -164,13 +174,31 @@ fun ConversationList(app: KilnApp, selected: String?, modifier: Modifier, onSele
         LazyColumn(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             val grouped = list.groupBy { it.folder }
             grouped.toSortedMap().forEach { (folder, items) ->
-                if (folder.isNotEmpty()) item(key = "f:$folder") {
-                    Text(folder.uppercase(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 10.dp, start = 8.dp))
+                if (folder.isNotEmpty()) {
+                    item(key = "f:$folder") { SectionLabel(folder) }
+                    items(items, key = { it.id }) { c -> ConversationRow(app, c, c.id == selected, onSelect) }
+                } else {
+                    // Newest first, in the groups people expect: pinned, today, yesterday, last week, earlier.
+                    val now = System.currentTimeMillis()
+                    items.groupBy { if (it.pinned) "Pinned" else dayBucket(it.updatedAt, now) }.forEach { (label, rows) ->
+                        item(key = "d:$label") { SectionLabel(label) }
+                        items(rows, key = { it.id }) { c -> ConversationRow(app, c, c.id == selected, onSelect) }
+                    }
                 }
-                items(items, key = { it.id }) { c -> ConversationRow(app, c, c.id == selected, onSelect) }
             }
         }
     }
+}
+
+@Composable
+private fun SectionLabel(text: String) = Text(text, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    modifier = Modifier.padding(top = 12.dp, start = 8.dp, bottom = 2.dp))
+
+/** "Today", "Yesterday", "Previous 7 days" or "Earlier", by calendar day. */
+private fun dayBucket(at: Long, now: Long): String {
+    fun day(t: Long) = java.util.Calendar.getInstance().apply { timeInMillis = t; set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0); set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0) }.timeInMillis
+    val days = ((day(now) - day(at)) / 86_400_000L).toInt()
+    return when { days <= 0 -> "Today"; days == 1 -> "Yesterday"; days < 8 -> "Previous 7 days"; else -> "Earlier" }
 }
 
 @Composable
@@ -184,8 +212,7 @@ private fun ConversationRow(app: KilnApp, c: ConversationEntity, selected: Boole
             if (c.pinned) Icon(Icons.Outlined.PushPin, "Pinned", Modifier.size(14.dp).padding(end = 2.dp), tint = MaterialTheme.colorScheme.primary)
             Column(Modifier.weight(1f)) {
                 Text(c.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
-                val sub = listOfNotNull(DateFormat.getDateInstance(DateFormat.SHORT).format(Date(c.updatedAt)), c.tags.takeIf { it.isNotBlank() }).joinToString(" · ")
-                Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                c.tags.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1) }
             }
             Box {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, "Chat options") }
@@ -266,6 +293,10 @@ private fun Conversation(app: KilnApp, id: String, onOpenModels: () -> Unit, sho
         last == null || (last.index >= info.totalItemsCount - 1 && last.offset + last.size <= info.viewportEndOffset + 400)
     } }
     LaunchedEffect(thread.size) { if (thread.isNotEmpty()) listState.scrollToItem(listState.layoutInfo.totalItemsCount.coerceAtLeast(1) - 1) }
+    // A new reply just started (the user pressed send): always go to it, even after a long message.
+    LaunchedEffect(live?.messageId) {
+        if (live != null) { androidx.compose.runtime.withFrameNanos { }; val n = listState.layoutInfo.totalItemsCount; if (n > 0) listState.scrollToItem(n - 1, Int.MAX_VALUE / 2) }
+    }
     LaunchedEffect(live?.text?.length) {
         if (live != null && atBottom) { val n = listState.layoutInfo.totalItemsCount; if (n > 0) listState.scrollToItem(n - 1, Int.MAX_VALUE / 2) }
     }
@@ -283,6 +314,7 @@ private fun Conversation(app: KilnApp, id: String, onOpenModels: () -> Unit, sho
     var pendingDocs by remember(id) { mutableStateOf<List<DocText>>(emptyList()) }
     var pendingVideo by remember(id) { mutableStateOf<Pair<String, List<ByteArray>>?>(null) }
     var createMode by remember(id) { mutableStateOf(false) }
+    var keepDrawing by remember(id) { mutableStateOf(false) }
     var attachNote by remember(id) { mutableStateOf<String?>(null) }
     var attaching by remember(id) { mutableStateOf(false) }
     var attachMenu by remember { mutableStateOf(false) }
@@ -410,6 +442,13 @@ private fun Conversation(app: KilnApp, id: String, onOpenModels: () -> Unit, sho
                         else if (l.conversationId == id) item(key = "phase") { Text(l.phase, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     }
                 }
+                androidx.compose.animation.AnimatedVisibility(!atBottom && thread.isNotEmpty(), Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp),
+                    enter = androidx.compose.animation.fadeIn(), exit = androidx.compose.animation.fadeOut()) {
+                    androidx.compose.material3.SmallFloatingActionButton({ scope.launch { listState.animateScrollToItem((listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)) } },
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh, contentColor = MaterialTheme.colorScheme.onSurface) {
+                        Icon(Icons.Outlined.ArrowDropDown, "Scroll to the latest message")
+                    }
+                }
             }
         }
 
@@ -423,11 +462,27 @@ private fun Conversation(app: KilnApp, id: String, onOpenModels: () -> Unit, sho
                     CodeFiles.previewHtml(codeFiles)?.let { page -> AssistChip({ preview = page }, label = { Text("Preview") }, leadingIcon = { Icon(Icons.Outlined.PlayArrow, null, Modifier.size(18.dp)) }) }
                 }
                 attachNote?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                if (createMode && imageMaker == null && !keepDrawing) Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Pictures drawn by the model on this device are simple. For real pictures, use an image maker.", style = MaterialTheme.typography.bodyMedium)
+                        Text("The free online maker sends your description to image.pollinations.ai, so Settings › Network must allow Cloud.", style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            androidx.compose.material3.Button({ app.media.imageProviderRef = MediaService.Pollinations }) { Text("Use the free online maker") }
+                            TextButton({ keepDrawing = true }) { Text("Keep drawing") }
+                        }
+                    }
+                }
+                if (createMode && imageMaker != null) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Picture maker: " + if (imageMaker == MediaService.Pollinations) "free online maker" else "your provider", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                    TextButton({ app.media.imageProviderRef = null; keepDrawing = true }) { Text("Use drawing instead") }
+                }
                 Surface(shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceContainer, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
                     Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
                         if (pending.isNotEmpty() || pendingDocs.isNotEmpty() || pendingVideo != null || attaching || createMode) androidx.compose.foundation.lazy.LazyRow(
                             Modifier.padding(start = 8.dp, top = 4.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            if (createMode) item { InputChip(true, { createMode = false }, label = { Text(if (imageMaker != null) "Making a picture" else "Drawing (SVG)") },
+                            if (createMode) item { InputChip(true, { createMode = false }, label = { Text(when (imageMaker) { null -> "Drawing"; MediaService.Pollinations -> "Making a picture (online)"; else -> "Making a picture" }) },
                                 leadingIcon = { Icon(Icons.Outlined.Brush, null, Modifier.size(18.dp)) }, trailingIcon = { Icon(Icons.Outlined.Close, "Turn off", Modifier.size(16.dp)) }) }
                             itemsIndexed(pending) { i, b -> Thumb(b, Modifier.size(56.dp)) { pending = pending.filterIndexed { j, _ -> j != i } } }
                             pendingVideo?.let { v -> item { InputChip(true, { pendingVideo = null }, label = { Text("Video · ${v.second.size} frames") },
@@ -442,7 +497,10 @@ private fun Conversation(app: KilnApp, id: String, onOpenModels: () -> Unit, sho
                                 current == null -> "Choose a model first"
                                 else -> "Ask ${AppBrand.NAME} anything"
                             }) },
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp, max = 200.dp), maxLines = 8,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp, max = 200.dp).onPreviewKeyEvent { e ->
+                                // A hardware keyboard: Enter sends, Shift+Enter adds a line.
+                                if (e.key == Key.Enter && e.type == KeyEventType.KeyDown && !e.isShiftPressed && (input.isNotBlank() || allPending > 0) && !busy) { send(); true } else false
+                            }, maxLines = 8,
                             colors = TextFieldDefaults.colors(focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
                                 focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent, disabledIndicatorColor = Color.Transparent))
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -503,6 +561,8 @@ private fun LiveItem(text: String, phase: String, location: ProcessingLocation) 
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text("Assistant", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (text.isNotEmpty()) MarkdownText(text, streaming = true)
+        if (phase.startsWith("Creating image")) ShimmerPicture("Creating your picture…")
+        else if (text.isEmpty()) ThinkingDots()
         LocationBadge(location, phase)
     }
 }
@@ -550,6 +610,8 @@ private fun MessageItem(app: KilnApp, c: ConversationEntity, m: MessageEntity, t
             }
         } else {
             if (content.isNotEmpty()) MarkdownText(content, streaming = liveText != null)
+            val made = remember(m.id, m.content) { app.chat.files(m.id) }
+            made.forEach { f -> FileCard(f, onPreview) }
             val pics = remember(m.id, m.content) { app.chat.images(m.id) }
             pics.forEach { f ->
                 val bmp = remember(f) { android.graphics.BitmapFactory.decodeFile(f.path) }
@@ -789,6 +851,65 @@ private fun PreviewDialog(html: String, onDismiss: () -> Unit) {
                     }
                 })
             }
+        }
+    }
+}
+
+
+/** A file Kiln made for a reply: name, size and what you can do with it. */
+@Composable
+private fun FileCard(f: java.io.File, onPreview: (String) -> Unit) {
+    val ctx = LocalContext.current
+    val ext = f.extension.lowercase()
+    val (label, mime) = when (ext) {
+        "zip" -> "ZIP archive" to "application/zip"
+        "pdf" -> "PDF document" to "application/pdf"
+        "docx" -> "Word document" to "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        "xlsx" -> "Excel spreadsheet" to "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        "csv" -> "CSV file" to "text/csv"
+        "html", "htm" -> "Web page" to "text/html"
+        else -> ext.uppercase().ifBlank { "File" } to "text/plain"
+    }
+    val names = remember(f) { if (ext == "zip") runCatching { java.util.zip.ZipFile(f).use { z -> z.entries().asSequence().map { it.name }.toList() } }.getOrDefault(emptyList()) else emptyList() }
+    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { uri: Uri? ->
+        if (uri != null) ctx.contentResolver.openOutputStream(uri)?.use { o -> f.inputStream().use { it.copyTo(o) } }
+    }
+    Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainer, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.widthIn(max = 520.dp).fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.size(44.dp)) {
+                    Box(contentAlignment = Alignment.Center) { Icon(if (ext == "zip") Icons.Outlined.FolderZip else Icons.Outlined.Description, null) }
+                }
+                Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                    Text(f.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("$label · ${android.text.format.Formatter.formatShortFileSize(ctx, f.length())}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            if (names.isNotEmpty()) Text(names.take(8).joinToString("  ·  ") + if (names.size > 8) "  · +${names.size - 8}" else "", style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                androidx.compose.material3.FilledTonalButton({ save.launch(f.name) }) { Text("Save") }
+                OutlinedButton({ SvgRender.shareFile(ctx, f, mime) }) { Icon(Icons.Outlined.Share, null, Modifier.size(16.dp)); Text("  Share") }
+                if (ext == "html" || ext == "htm") OutlinedButton({ onPreview(runCatching { f.readText() }.getOrDefault("")) }) { Text("Preview") }
+                if (ext in setOf("pdf", "docx", "xlsx", "csv")) OutlinedButton({
+                    runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW).setDataAndType(
+                        androidx.core.content.FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", f), mime).addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)) }
+                }) { Text("Open") }
+            }
+        }
+    }
+}
+
+
+/** Three pulsing dots while the model has not written anything yet. */
+@Composable
+private fun ThinkingDots() {
+    val t = androidx.compose.animation.core.rememberInfiniteTransition(label = "dots")
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 8.dp)) {
+        repeat(3) { i ->
+            val a by t.animateFloat(0.25f, 1f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(600, delayMillis = i * 150), androidx.compose.animation.core.RepeatMode.Reverse), label = "d$i")
+            Box(Modifier.size(9.dp).clip(androidx.compose.foundation.shape.CircleShape).background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = a)))
         }
     }
 }

@@ -51,6 +51,13 @@ hardware detection can tell "not exposed to apps" apart from "absent".
   Keystore-encrypted and sent only as `Authorization: Bearer` to that server.
 - Git credentials: HTTPS tokens per host, Keystore-encrypted.
 
+## Online image maker
+
+Pictures can optionally be made by a free online service (image.pollinations.ai). Nothing is sent unless you pick it
+(Chat › Create picture, or Studio › Image) **and** Settings › Network allows Cloud; the picture description (not your chats,
+files or name) is the only thing sent. The reply is checked to really be a PNG/JPEG/WebP of at most 20 MB, and redirects
+must stay on https.
+
 ## Documents and media
 
 - Office/OpenDocument extraction parses XML with DTDs and external entities disabled (no XXE) and skips zip entries

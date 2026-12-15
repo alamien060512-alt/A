@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
 import app.kiln.chat.MessageExport
 import app.kiln.core.chat.ProcessingLocation
+import app.kiln.media.MediaService
 import app.kiln.core.docs.DocText
 import app.kiln.core.docs.DocumentText
 import app.kiln.ui.components.SvgRender
@@ -37,6 +38,7 @@ import kotlin.concurrent.thread
 class MediaFlowTest {
     private lateinit var server: ServerSocket
     private val requests = mutableListOf<Pair<String, String>>()
+    @Volatile private var chatReply = "The answer is 42 [1]."
     private val png = byteArrayOf(0x89.toByte(), 'P'.code.toByte(), 'N'.code.toByte(), 'G'.code.toByte(), 1, 2, 3)
 
     @Before fun start() {
@@ -55,9 +57,10 @@ class MediaFlowTest {
                     val (type, out) = when {
                         path.endsWith("/images/generations") -> "application/json" to JSONObject().put("data", org.json.JSONArray().put(JSONObject().put("b64_json",
                             java.util.Base64.getEncoder().encodeToString(png)))).toString().toByteArray()
+                        path.startsWith("/prompt/") -> "image/png" to (png + ByteArray(32))
                         path.endsWith("/audio/transcriptions") -> "application/json" to """{"text":"hello world"}""".toByteArray()
                         else -> "text/event-stream" to listOf(JSONObject().put("choices", org.json.JSONArray().put(JSONObject().put("delta",
-                            JSONObject().put("content", "The answer is 42 [1].")))).toString(), "[DONE]").joinToString("") { "data: $it\n\n" }.toByteArray()
+                            JSONObject().put("content", chatReply)))).toString(), "[DONE]").joinToString("") { "data: $it\n\n" }.toByteArray()
                     }
                     s.getOutputStream().apply {
                         write("HTTP/1.1 200 OK\r\nContent-Type: $type\r\nContent-Length: ${out.size}\r\nConnection: close\r\n\r\n".toByteArray()); write(out); flush()
@@ -237,6 +240,78 @@ class MediaFlowTest {
         app.chat.send(conv2, "a logo for a bakery", create = "draw")
         waitIdle(app, 2)
         val last = JSONObject(requests.last().second).getJSONArray("messages").let { it.getJSONObject(it.length() - 1).getString("content") }
-        assertTrue(last.contains("Draw this as one SVG") && last.contains("a logo for a bakery"))
+        assertTrue(last.contains("flat-design SVG picture") && last.contains("a logo for a bakery"))
+    }
+
+    private suspend fun lastReply(app: KilnApp, conv: String) = app.chat.tree(conv).thread(app.db.chat().getConversation(conv)!!.activeLeafId).last()
+
+    @Test fun askingForAZipGivesARealZipFile() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<KilnApp>()
+        val ref = setup(app)
+        chatReply = "Here is your site:\n\n**index.html**\n```html\n<h1>Hello</h1>\n```\n\n**style.css**\n```css\nh1 { color: teal }\n```\n"
+        val conv = app.chat.newConversation(ref)
+        app.chat.send(conv, "give me .zip for a website with style")
+        waitIdle(app, 1)
+        // The model was told to write content, not instructions.
+        val sent = JSONObject(requests.last().second).getJSONArray("messages").let { it.getJSONObject(it.length() - 1).getString("content") }
+        assertTrue(sent.contains("never say you cannot create files"))
+        val files = app.chat.files(lastReply(app, conv).id)
+        assertEquals(1, files.size)
+        assertTrue(files[0].name.endsWith(".zip"))
+        val names = java.util.zip.ZipFile(files[0]).use { z -> z.entries().asSequence().map { it.name }.toList() }
+        assertEquals(listOf("index.html", "style.css"), names)
+        // A casual code answer does not sprout files.
+        chatReply = "Use this:\n```kotlin\nprintln(1)\n```"
+        app.chat.send(conv, "how do I print in kotlin")
+        waitIdle(app, 2)
+        assertTrue(app.chat.files(lastReply(app, conv).id).isEmpty())
+    }
+
+    @Test fun askingForASpreadsheetOrWordFileGivesThoseFiles() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<KilnApp>()
+        val ref = setup(app)
+        chatReply = "# Household budget\n\n| Item | Cost |\n|---|---|\n| Rent | 1200 |\n| Food | 340 |\n"
+        val conv = app.chat.newConversation(ref)
+        app.chat.send(conv, "make a budget spreadsheet and also a Word document")
+        waitIdle(app, 1)
+        val files = app.chat.files(lastReply(app, conv).id)
+        assertEquals(setOf("xlsx", "docx"), files.map { it.extension }.toSet())
+        val x = files.first { it.extension == "xlsx" }
+        assertTrue(x.name.startsWith("Household budget"))
+        assertTrue(DocumentText.extract(x.name, x.inputStream()).fullText.contains("1200"))
+        assertTrue(DocumentText.extract("d.docx", files.first { it.extension == "docx" }.inputStream()).fullText.contains("Rent"))
+    }
+
+    @Test fun freeOnlineImageMakerIsGatedByTheProcessingModeAndChecksTheImage() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<KilnApp>()
+        app.media.pollinationsBase = "http://127.0.0.1:${server.localPort}"
+        setup(app, "lan")   // LAN allowed, cloud not
+        val before = requests.size
+        val blocked = runCatching { app.media.generateImage(MediaService.Pollinations, "a red fox", "1024x1024") }
+        assertTrue(blocked.exceptionOrNull()?.message.orEmpty().startsWith("Blocked"))
+        assertEquals(before, requests.size)
+
+        app.settingsRepo.set(Settings.processingMode, "hybrid")
+        withTimeout(5000) { while (app.settings.value[Settings.processingMode] != "hybrid") kotlinx.coroutines.delay(20) }
+        val f = app.media.generateImage(MediaService.Pollinations, "a red fox & a moon", "512x512")
+        assertEquals("png", f.extension)
+        assertTrue(requests.last().first.startsWith("/prompt/a%20red%20fox%20%26%20a%20moon?width=512&height=512&nologo=true"))
+
+        // Through chat: Create picture with the online maker stores the picture on the reply.
+        app.media.imageProviderRef = MediaService.Pollinations
+        val ref = app.providers.save(null, "Fake", ProcessingLocation.Lan, "http://127.0.0.1:${server.localPort}/v1", "m", null, 0, 0, true).let { "provider:${it.id}" }
+        val conv = app.chat.newConversation(ref)
+        app.chat.send(conv, "a logo for my bakery", create = "image")
+        withTimeout(15_000) {
+            while (true) {
+                val r = runCatching { lastReply(app, conv) }.getOrNull()
+                if (app.chat.live.value == null && r != null && r.role == "assistant" && app.chat.images(r.id).isNotEmpty()) break
+                kotlinx.coroutines.delay(50)
+            }
+        }
+        val reply = lastReply(app, conv)
+        assertEquals("Here is your image.", reply.content)
+        assertEquals("Cloud", reply.location)
+        assertEquals("Free online image maker", reply.modelLabel)
     }
 }

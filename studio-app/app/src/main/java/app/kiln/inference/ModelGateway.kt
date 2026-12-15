@@ -108,6 +108,13 @@ class ModelGateway(
         return sb.toString()
     }
 
+    /** Throws unless the processing mode allows sending to [location]. */
+    fun requireAllowed(location: ProcessingLocation, label: String) {
+        val mode = ProcessingMode.of(settings.value[Settings.processingMode])
+        if (!mode.allows(location))
+            throw GatewayException("Blocked: $label is ${location.label}, but Settings › Network allows ${mode.label}. Nothing was sent.")
+    }
+
     /** Blocks unless the processing mode allows sending to a provider; returns it and its key. */
     suspend fun remote(ref: String): Pair<app.kiln.data.ProviderEntity, String?> {
         val target = resolve(ref)

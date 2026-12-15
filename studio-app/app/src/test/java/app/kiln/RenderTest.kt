@@ -40,4 +40,15 @@ class RenderTest {
         assertTrue(DocumentText.extract("a.docx", docx.inputStream()).fullText.contains("Rent"))
         assertEquals("My plan.pdf", MessageExport.fileName("My plan?", MessageExport.Format.Pdf))
     }
+
+    @Test fun halfWrittenSvgCanBeDrawnWhileItStreams() {
+        val half = "<svg width=\"100\" height=\"100\" viewBox=\"0 0 100 100\"><defs><linearGradient id=\"a\"><stop offset=\"0\" stop-color=\"#00f\"/></linearGradient></defs>" +
+            "<rect width=\"100\" height=\"100\" fill=\"#ff0000\"/><g><circle cx=\"50\" cy=\"5"
+        val done = SvgRender.partial(half)!!
+        assertTrue(done, done.endsWith("</g></svg>") && !done.contains("circle"))
+        val bmp = SvgRender.bitmap(done, 100)!!
+        assertEquals(android.graphics.Color.RED, bmp.getPixel(50, 50))
+        assertEquals(null, SvgRender.partial("no svg here"))
+        assertEquals(null, SvgRender.partial("<svg width=\"1"))
+    }
 }

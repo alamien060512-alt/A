@@ -2,4 +2,6 @@
 <!-- Only generated media may be shared out, and only when the user taps Share. -->
 <paths>
     <files-path name="media" path="media/" />
+    <!-- Files Kiln built for a reply (zip, PDF, Word...), shared only when you tap Share. -->
+    <files-path name="attachments" path="attachments/" />
 </paths>

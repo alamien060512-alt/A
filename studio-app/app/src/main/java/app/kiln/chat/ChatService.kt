@@ -3,6 +3,7 @@ package app.kiln.chat
 import android.app.ActivityManager
 import android.content.Context
 import app.kiln.core.AppBrand
+import app.kiln.core.text.FileIntent
 import app.kiln.core.docs.DocText
 import app.kiln.core.docs.Retrieval
 import app.kiln.core.chat.ContextWindow
@@ -47,6 +48,31 @@ data class LiveReply(
 )
 
 class ChatException(message: String) : Exception(message)
+
+/** The instructions that make a small model draw a decent SVG, with one example of the quality wanted. */
+object DrawPrompt {
+    private const val Example = """<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1e3a8a"/><stop offset="1" stop-color="#7c3aed"/></linearGradient></defs>
+  <rect width="512" height="512" rx="96" fill="url(#bg)"/>
+  <circle cx="256" cy="230" r="120" fill="#ffffff" opacity="0.15"/>
+  <path d="M170 300 L256 140 L342 300 Z" fill="#fbbf24"/>
+  <rect x="206" y="300" width="100" height="70" rx="12" fill="#f97316"/>
+  <text x="256" y="432" font-family="sans-serif" font-size="52" font-weight="700" text-anchor="middle" fill="#ffffff">Bright</text>
+</svg>"""
+
+    fun wrap(request: String) = """Draw this as a polished, modern flat-design SVG picture.
+Rules: reply with one short sentence, then exactly one ```svg code block and nothing after it.
+- Use width="512" height="512" viewBox="0 0 512 512", and start with a full-size background shape or gradient.
+- Build the subject from 6 to 15 simple shapes (circle, ellipse, rect with rx, path, polygon), centred, filling most of the canvas.
+- Use a harmonious palette of 3 to 5 colours; use gradients and a little transparency for depth.
+- Only add text if the request needs words, with font-family="sans-serif" and text-anchor="middle".
+- No scripts, no external links, no images, no comments.
+Example of the quality wanted (a logo badge):
+```svg
+$Example
+```
+Now draw: $request"""
+}
 
 /**
  * Sends messages and produces replies. Routing is explicit: a chat targets
@@ -109,6 +135,10 @@ class ChatService(
                 DocText(title, sections)
             }.getOrNull()
         }
+
+    /** Files Kiln built from a reply (zip, PDF, Word, Excel...), shown as file cards. */
+    fun files(messageId: String): List<java.io.File> =
+        java.io.File(dirOf(messageId), "files").listFiles().orEmpty().sortedBy { it.name }
 
     fun videoNote(messageId: String): String? = java.io.File(dirOf(messageId), "video.txt").takeIf { it.exists() }?.readText()
     fun createKind(messageId: String): String? = java.io.File(dirOf(messageId), "create.txt").takeIf { it.exists() }?.readText()?.trim()
@@ -202,8 +232,10 @@ class ChatService(
             val parts = ArrayList<String>()
             videoNote?.let { parts += it }
             Retrieval.chatContext(userDocs, q, docBudget)?.let { parts += it }
-            parts += if (kind == "draw") "Draw this as one SVG image. Reply with one short sentence, then exactly one ```svg code block holding a complete <svg> " +
-                "(viewBox=\"0 0 512 512\", with width and height, nice colours, shapes and simple text, no scripts and no external links). Request: $q" else q
+            (FileIntent.instruction(FileIntent.detect(q)).ifEmpty {
+                if (FileIntent.asksForFiles(q)) "The user wants file(s). Kiln saves your code blocks as real files, so write each file in full in its own code block with its name in bold on the line before it (for example **index.html**), and never say you cannot create files." else ""
+            }).takeIf { it.isNotEmpty() }?.let { parts += it }
+            parts += if (kind == "draw") DrawPrompt.wrap(q) else q
             return msgs.toMutableList().also { it[i] = PromptMessage(Role.User, parts.joinToString("\n\n")) }
         }
         val replyId = UUID.randomUUID().toString()
@@ -318,6 +350,8 @@ class ChatService(
                 base = base.copy(promptTokens = pt, generatedTokens = ct, tokensPerSecond = if (secs > 0) ct / secs else null,
                     finishReason = (d?.finishReason ?: "stop") + if (estimated) ",estimated-tokens" else "")
             }
+            val request = history.lastOrNull { it.role == Role.User.wire }?.content.orEmpty()
+            withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) { ReplyFiles.build(request, text.toString(), java.io.File(dirOf(replyId), "files")) }
             saveFinal(base.copy(content = text.toString()))
         } catch (e: CancellationException) {
             saveFinal(base.copy(content = text.toString(), finishReason = "stopped"))
@@ -334,19 +368,21 @@ class ChatService(
     private suspend fun replyWithImage(conversationId: String, replyId: String, parentUserId: String, prompt: String, base: MessageEntity,
                                       saveFinal: suspend (MessageEntity) -> Unit) {
         val ref = imageProviderRef()
-        val provider = ref?.let { providers.get(it.removePrefix("provider:")) }
+        val builtin = ref == app.kiln.media.MediaService.Pollinations
+        val provider = if (builtin) null else ref?.let { providers.get(it.removePrefix("provider:")) }
         val gen = imageGenerator
-        if (provider == null || gen == null) {
-            saveFinal(base.copy(error = "No image maker is set up. In Studio › Image, choose a LAN or cloud provider that can create images. " +
-                "(Without one, switch the chat's Create mode to Draw and the model will draw an SVG picture instead.)"))
+        if (ref == null || gen == null || (!builtin && provider == null)) {
+            saveFinal(base.copy(error = "No image maker is set up. Tap Create picture and choose one (there is a free online maker), or use Studio › Image to pick a LAN or cloud provider. " +
+                "Turn Create picture off to have the model draw a simple picture instead."))
             return
         }
-        val loc = providers.location(provider)
-        _live.value = LiveReply(conversationId, replyId, "", loc, "Creating image with ${provider.name} (${loc.label})…")
+        val loc = if (builtin) ProcessingLocation.Cloud else providers.location(provider!!)
+        val label = if (builtin) "Free online image maker" else "${provider!!.name} · ${provider.model}"
+        _live.value = LiveReply(conversationId, replyId, "", loc, "Creating image with $label (${loc.label})…")
         try {
             val file = gen(ref, prompt, "1024x1024")
-            withContext(Dispatchers.IO) { file.copyTo(java.io.File(dirOf(replyId).apply { mkdirs() }, "0.png"), true) }
-            saveFinal(base.copy(content = "Here is your image.", location = loc.name, modelLabel = "${provider.name} · ${provider.model}", finishReason = "stop"))
+            withContext(Dispatchers.IO) { file.copyTo(java.io.File(dirOf(replyId).apply { mkdirs() }, "0.${file.extension.ifBlank { "png" }}"), true) }
+            saveFinal(base.copy(content = "Here is your image.", location = loc.name, modelLabel = label, finishReason = "stop"))
         } catch (e: CancellationException) {
             saveFinal(base.copy(content = "", location = loc.name, finishReason = "stopped"))
         } catch (e: Exception) {

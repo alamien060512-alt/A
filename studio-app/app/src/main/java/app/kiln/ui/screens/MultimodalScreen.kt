@@ -34,6 +34,7 @@ import app.kiln.KilnApp
 import app.kiln.core.chat.ProcessingLocation
 import app.kiln.inference.ModelTarget
 import app.kiln.media.MediaCodecs
+import app.kiln.media.MediaService
 import app.kiln.media.StoredDoc
 import app.kiln.core.model.MediaInput
 import app.kiln.ui.components.MarkdownText
@@ -308,7 +309,20 @@ private fun ImageGeneration(app: KilnApp, targets: List<ModelTarget>) {
             "It works with a LAN or cloud provider that offers an OpenAI-compatible /images/generations endpoint " +
             "(for example a LocalAI, ComfyUI bridge or stable-diffusion.cpp server on your PC). The processing mode still applies.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (providers.isEmpty()) { EmptyNote("Add a provider in Settings › Providers to use this."); return@Panel }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            FilterChip(saved == MediaService.Pollinations, { app.media.imageProviderRef = MediaService.Pollinations }, label = { Text("Free online maker (Pollinations)") })
+            if (saved != null) TextButton({ app.media.imageProviderRef = null }) { Text("Use drawing instead") }
+        }
+        Text("The free online maker sends your picture description to image.pollinations.ai. Settings › Network must allow Cloud.", style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (providers.isEmpty() && saved != MediaService.Pollinations) { EmptyNote("Or add a LAN/cloud provider that offers /images/generations in Settings › Network."); return@Panel }
+        if (saved == MediaService.Pollinations) {
+            Question(prompt, { prompt = it }, "Describe the image…", prompt.isNotBlank() && !busy, "Generate") {
+                busy = true; error = null
+                scope.launch { runCatching { app.media.generateImage(MediaService.Pollinations, prompt.trim(), size) }.fold({ result = it }, { error = it.message }); busy = false }
+            }
+        }
+        if (providers.isEmpty()) return@Panel
         TargetPicker(app, "Image maker", providers, effective) { app.media.imageProviderRef = it.ref }
         Text(if (saved == effective?.ref && saved != null) "Chat's “Create picture” uses this provider." else "Pick it once and chat's “Create picture” will use it.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

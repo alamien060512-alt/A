@@ -47,7 +47,7 @@ import app.kiln.ui.theme.MonoStyle
 fun MarkdownText(text: String, modifier: Modifier = Modifier, streaming: Boolean = false) {
     val blocks = remember(text) { Markdown.parse(text) }
     val content: @Composable () -> Unit = {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             for (b in blocks) when (b) {
                 is MdBlock.Heading -> Text(inline(b.text), style = when (b.level) {
                     1 -> MaterialTheme.typography.titleLarge; 2 -> MaterialTheme.typography.titleMedium; else -> MaterialTheme.typography.titleSmall
@@ -59,7 +59,7 @@ fun MarkdownText(text: String, modifier: Modifier = Modifier, streaming: Boolean
                 }
                 is MdBlock.Quote -> Text(inline(b.text), style = MaterialTheme.typography.bodyLarge.copy(fontStyle = FontStyle.Italic),
                     color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 12.dp))
-                is MdBlock.Code -> if (SvgRender.isSvg(b.language, b.code) && (b.closed || !streaming)) SvgBlock(b.code, streaming && !b.closed)
+                is MdBlock.Code -> if (SvgRender.isSvg(b.language, b.code)) SvgBlock(b.code, streaming && !b.closed)
                     else CodeBlock(b.language, b.code, highlightCode = !streaming)
                 is MdBlock.Table -> TableBlock(b)
                 MdBlock.Rule -> HorizontalDivider()

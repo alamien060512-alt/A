@@ -50,10 +50,13 @@ abstract class ScreenshotBase {
         runBlocking {
             app.settingsRepo.set(Settings.theme, theme)
             val dao = app.db.chat()
-            dao.upsert(ConversationEntity("c1", "Explain coroutines", 1, 2, activeLeafId = "a1"))
+            dao.upsert(ConversationEntity("c1", "Explain coroutines", 1, 2, activeLeafId = "a3"))
             dao.upsert(MessageEntity("u1", "c1", null, "user", "Explain Kotlin coroutines briefly", 10))
             dao.upsert(MessageEntity("a1", "c1", "u1", "assistant", "**Coroutines** are lightweight threads.\n\n```kotlin\nlaunch { delay(100) }\n```\n- cheap\n- structured", 11,
                 location = "Local", modelLabel = "Qwen2.5 Coder 1.5B", generatedTokens = 42, tokensPerSecond = 11.5, finishReason = "endoftext"))
+            dao.upsert(MessageEntity("u2", "c1", "a1", "user", "Draw a logo for a bakery and make a budget table", 12))
+            dao.upsert(MessageEntity("a3", "c1", "u2", "assistant", "Here you go:\n\n```svg\n<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"512\" height=\"512\" viewBox=\"0 0 512 512\"><defs><linearGradient id=\"g\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"1\"><stop offset=\"0\" stop-color=\"#f59e0b\"/><stop offset=\"1\" stop-color=\"#ef4444\"/></linearGradient></defs><rect width=\"512\" height=\"512\" rx=\"96\" fill=\"url(#g)\"/><circle cx=\"256\" cy=\"230\" r=\"110\" fill=\"#fff\" opacity=\"0.9\"/><rect x=\"196\" y=\"300\" width=\"120\" height=\"70\" rx=\"14\" fill=\"#7c2d12\"/><text x=\"256\" y=\"450\" font-family=\"sans-serif\" font-size=\"54\" font-weight=\"700\" text-anchor=\"middle\" fill=\"#fff\">Golden</text></svg>\n```\n\n| Item | Cost |\n|---|---|\n| Flour | 120 |\n| Rent | 1200 |\n", 13,
+                location = "Local", modelLabel = "Qwen2.5 Coder 1.5B", generatedTokens = 300, tokensPerSecond = 12.0, finishReason = "endoftext"))
         }
         compose.setContent {
             val s = app.settings.value

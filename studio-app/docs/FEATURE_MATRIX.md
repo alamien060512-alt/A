@@ -43,6 +43,10 @@ Nothing has been run on the Xiaomi Pad 8 by the developer yet; GPU/NPU accelerat
 | Chat | Attach video (frames to a vision model) | Implemented | 6 frames, no sound; needs a device |
 | Chat | Create picture: provider image generation, or the model draws SVG | Tested | Provider endpoint and drawing prompt tested; SVG rendering tested |
 | Chat | SVG, Markdown tables shown as pictures and grids | Tested |  |
+| Chat | Real files from requests (zip, PDF, Word, Excel, CSV, text) as file cards | Tested | Request detection and file building tested; PDF needs a device |
+| Chat | Blurred progressive preview while a drawing is written | Tested | Partial SVG completion tested; animation UI not yet run on a device |
+| Images | Free online image maker (Pollinations), blocked unless Cloud is allowed | Implemented | Gating and image checks tested against a local fake server; the live service is untested |
+| Chat | Date-grouped chat list, scroll-to-latest, Enter to send, bundled Inter font | Implemented | Screenshots checked; not run on a device |
 | Chat | Export an answer as Word, Excel, text or .zip | Tested | Round-tripped through the document reader |
 | Chat | Export an answer as PDF | Implemented | Android PdfDocument; Robolectric can't write PDFs, so verify on a device |
 | Chat | Dictation and read-aloud in chat | Implemented | System speech recogniser and TTS engine |

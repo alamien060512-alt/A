@@ -63,6 +63,11 @@ class MediaService(
     private val gateway: ModelGateway,
     private val providers: ProviderRepository,
 ) {
+    companion object {
+        /** The built-in free online image maker (a cloud service: needs Settings › Network to allow Cloud). */
+        const val Pollinations = "builtin:pollinations"
+    }
+
     private val docDir = File(context.filesDir, "documents").apply { mkdirs() }
     val outputDir = File(context.filesDir, "media").apply { mkdirs() }
 
@@ -200,12 +205,55 @@ class MediaService(
         }
     }
 
-    /** Generates an image with a provider's /images/generations endpoint and saves it as PNG. */
+    /** Overridable so tests can point it at a local server. */
+    @Volatile var pollinationsBase = "https://image.pollinations.ai"
+
+    /**
+     * Makes a picture and saves it. [ref] is a provider ("provider:<id>", its /images/generations
+     * endpoint) or [Pollinations], a free online maker. Both are Cloud/LAN: the processing mode decides.
+     */
     suspend fun generateImage(ref: String, prompt: String, size: String): File = tracked("Generating an image…") {
+        if (ref == Pollinations) {
+            gateway.requireAllowed(ProcessingLocation.Cloud, "The free online image maker (image.pollinations.ai)")
+            val (w, h) = size.split('x').let { (it.getOrNull(0)?.toIntOrNull() ?: 1024) to (it.getOrNull(1)?.toIntOrNull() ?: 1024) }
+            val url = "$pollinationsBase/prompt/" + java.net.URLEncoder.encode(prompt.take(800), "UTF-8").replace("+", "%20") +
+                "?width=$w&height=$h&nologo=true&model=flux&seed=${(0..999_999).random()}"
+            val (bytes, ext) = withContext(Dispatchers.IO) { fetchImage(url) }
+            return@tracked withContext(Dispatchers.IO) { File(outputDir, "image-${System.currentTimeMillis()}.$ext").apply { writeBytes(bytes) } }
+        }
         val (p, key) = gateway.remote(ref)
         val bytes = providers.client.generateImage(p.baseUrl, key, p.model, prompt, size)
         providers.record(p.id, app.kiln.core.chat.ProviderRules.estimateTokens(prompt), 0, true)
         withContext(Dispatchers.IO) { File(outputDir, "image-${System.currentTimeMillis()}.png").apply { writeBytes(bytes) } }
+    }
+
+    /** GET [url] (https, or http to a local server in tests); the body must really be an image. */
+    private fun fetchImage(url: String): Pair<ByteArray, String> {
+        var u = java.net.URL(url)
+        repeat(4) {
+            val c = u.openConnection() as java.net.HttpURLConnection
+            try {
+                c.instanceFollowRedirects = false; c.connectTimeout = 20_000; c.readTimeout = 150_000
+                c.setRequestProperty("Accept", "image/*")
+                val code = c.responseCode
+                if (code in 301..303 || code == 307 || code == 308) {
+                    val next = java.net.URL(u, c.getHeaderField("Location") ?: throw java.io.IOException("Redirect without a location."))
+                    if (next.protocol != "https" && !(next.protocol == "http" && next.host in setOf("127.0.0.1", "localhost"))) throw java.io.IOException("Refused a redirect to ${next.protocol}.")
+                    u = next; return@repeat
+                }
+                if (code !in 200..299) throw java.io.IOException("The image maker answered HTTP $code. Try again in a moment.")
+                val bytes = c.inputStream.use { it.readNBytes(20_000_001) }
+                if (bytes.size > 20_000_000) throw java.io.IOException("The image was too large.")
+                val ext = when {
+                    bytes.size > 8 && bytes[0] == 0x89.toByte() && bytes[1] == 'P'.code.toByte() -> "png"
+                    bytes.size > 3 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() -> "jpg"
+                    bytes.size > 12 && String(bytes, 0, 4) == "RIFF" && String(bytes, 8, 4) == "WEBP" -> "webp"
+                    else -> throw java.io.IOException("The image maker did not return a picture.")
+                }
+                return bytes to ext
+            } finally { c.disconnect() }
+        }
+        throw java.io.IOException("Too many redirects.")
     }
 
     /**
