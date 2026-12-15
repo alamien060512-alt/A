@@ -77,6 +77,38 @@ object CodeFiles {
         }
     }
 
+    /**
+     * One self-contained HTML page to preview [files]: the first HTML file with the reply's
+     * CSS and JS files inlined where it links them (or appended), or an SVG on a blank page.
+     */
+    fun previewHtml(files: List<CodeFile>): String? {
+        val html = files.firstOrNull { it.path.endsWith("index.html") } ?: files.firstOrNull { it.path.endsWith(".html") || it.path.endsWith(".htm") }
+        val css = files.filter { it.path.endsWith(".css") }
+        val js = files.filter { it.path.endsWith(".js") }
+        if (html == null) {
+            val svg = files.firstOrNull { it.path.endsWith(".svg") || it.content.trimStart().startsWith("<svg") } ?: return null
+            return "<!doctype html><html><body style=\"margin:0;display:flex;align-items:center;justify-content:center;min-height:100vh;background:#fff\">" +
+                svg.content + "</body></html>"
+        }
+        var page = html.content
+        val usedCss = HashSet<String>(); val usedJs = HashSet<String>()
+        css.forEach { f ->
+            val name = Regex.escape(f.path.substringAfterLast('/'))
+            val rx = Regex("<link[^>]*href=[\"']?(?:\\./)?(?:[\\w./-]*/)?$name[\"']?[^>]*>", RegexOption.IGNORE_CASE)
+            if (rx.containsMatchIn(page)) { page = rx.replace(page) { "<style>\n${f.content}</style>" }; usedCss += f.path }
+        }
+        js.forEach { f ->
+            val name = Regex.escape(f.path.substringAfterLast('/'))
+            val rx = Regex("<script[^>]*src=[\"']?(?:\\./)?(?:[\\w./-]*/)?$name[\"']?[^>]*>\\s*</script>", RegexOption.IGNORE_CASE)
+            if (rx.containsMatchIn(page)) { page = rx.replace(page) { "<script>\n${f.content}</script>" }; usedJs += f.path }
+        }
+        val extraCss = css.filter { it.path !in usedCss }.joinToString("") { "<style>\n${it.content}</style>" }
+        val extraJs = js.filter { it.path !in usedJs }.joinToString("") { "<script>\n${it.content}</script>" }
+        if (extraCss.isNotEmpty()) page = if (page.contains("</head>", true)) page.replaceFirst(Regex("</head>", RegexOption.IGNORE_CASE), Regex.escapeReplacement(extraCss + "</head>")) else extraCss + page
+        if (extraJs.isNotEmpty()) page = if (page.contains("</body>", true)) page.replaceFirst(Regex("</body>", RegexOption.IGNORE_CASE), Regex.escapeReplacement(extraJs + "</body>")) else page + extraJs
+        return page
+    }
+
     fun safe(path: String): Boolean = path.isNotBlank() && !path.startsWith("/") && path.split('/').none { it == ".." || it.isEmpty() }
 
     fun zip(files: List<CodeFile>, out: OutputStream) {

@@ -59,4 +59,19 @@ class CodeFilesTest {
         assertNull(CodeFiles.fileName("see www.example.com for more"))
         assertEquals("app.py", CodeFiles.fileName("Save this as `app.py`:"))
     }
+
+    @Test fun previewInlinesLinkedFilesAndWrapsSvg() {
+        val files = listOf(
+            CodeFile("index.html", "<html><head><link rel=\"stylesheet\" href=\"styles.css\"></head><body><script src=\"./script.js\"></script></body></html>"),
+            CodeFile("styles.css", "body{color:red} /* $1 */"),
+            CodeFile("script.js", "alert('$')"),
+        )
+        val page = CodeFiles.previewHtml(files)!!
+        kotlin.test.assertTrue("<style>\nbody{color:red} /* $1 */</style>" in page)
+        kotlin.test.assertTrue("<script>\nalert('$')</script>" in page)
+        kotlin.test.assertTrue("href=" !in page && "src=" !in page)
+        val svg = CodeFiles.previewHtml(listOf(CodeFile("image.svg", "<svg width=\"10\"></svg>")))!!
+        kotlin.test.assertTrue(svg.contains("<svg width=\"10\"></svg>"))
+        kotlin.test.assertNull(CodeFiles.previewHtml(listOf(CodeFile("main.py", "print(1)"))))
+    }
 }

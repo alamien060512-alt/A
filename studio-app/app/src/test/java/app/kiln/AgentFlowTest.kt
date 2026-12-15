@@ -35,7 +35,7 @@ class AgentFlowTest {
     private val turn = AtomicInteger(0)
     private val requests = mutableListOf<String>()
 
-    private val script = listOf(
+    private var script = listOf(
         "Let me look first.\n```tool\n{\"tool\": \"read_file\", \"path\": \"main.py\"}\n```",
         "```tool\n{\"tool\": \"edit_file\", \"path\": \"main.py\", \"find\": \"Hello from demo\", \"replace\": \"Hello, agent\"}\n```",
         "```tool\n{\"tool\": \"run_command\", \"command\": \"cat main.py | grep -c agent\"}\n```",
@@ -105,5 +105,26 @@ class AgentFlowTest {
         // Undo restores the original.
         assertEquals(1, app.agent.undoRun())
         assertTrue("Hello from demo" in project.fs.read("main.py"))
+    }
+
+    @Test fun repeatedCallsAreStoppedAndGitToolsHiddenOutsideRepos() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<KilnApp>()
+        app.settingsRepo.set(Settings.processingMode, "lan")
+        app.settingsRepo.set(Settings.agentPermission, "read")
+        val provider = app.providers.save(null, "Fake", ProcessingLocation.Lan, "http://127.0.0.1:${server.localPort}/v1", "m", null, 0, 0, true)
+        withTimeout(5000) { while (app.settings.value[Settings.processingMode] != "lan") kotlinx.coroutines.delay(20) }
+        val project = app.projects.create("loopy", "empty")
+        script = listOf("```tool\n{\"tool\": \"git_status\"}\n```")   // the model repeats this forever
+
+        app.agent.start(project, "provider:${provider.id}", "Check git", continueRun = false)
+        val r = withTimeout(20_000) {
+            while (true) { val r = app.agent.run.value; if (r != null && r.status == RunStatus.Stopped) return@withTimeout r; kotlinx.coroutines.delay(20) }
+            @Suppress("UNREACHABLE_CODE") error("")
+        }
+        assertTrue(r.steps.filterIsInstance<AgentStep.Problem>().any { "repeating" in it.text })
+        assertTrue("stopped early, not at the step limit", r.toolCalls <= 2)
+        // Not a Git repository: the Git tools are not offered to the model at all.
+        val system = org.json.JSONObject(synchronized(requests) { requests.first() }).getJSONArray("messages").getJSONObject(0).getString("content")
+        assertTrue("- git_status" !in system && "- list_files" in system)
     }
 }

@@ -38,6 +38,7 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FolderZip
 import androidx.compose.material.icons.outlined.FileUpload
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
@@ -257,6 +258,7 @@ private fun Conversation(app: KilnApp, id: String, onOpenModels: () -> Unit, onB
     var input by rememberSaveable(id) { mutableStateOf("") }
     var editing by remember { mutableStateOf<MessageEntity?>(null) }
     var saveFiles by remember(id) { mutableStateOf<List<CodeFile>?>(null) }
+    var preview by remember(id) { mutableStateOf<String?>(null) }
     var attachNoteGlobal by remember(id) { mutableStateOf<String?>(null) }
     var showSystem by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
@@ -350,7 +352,7 @@ private fun Conversation(app: KilnApp, id: String, onOpenModels: () -> Unit, onB
             }
             items(thread, key = { it.id }) { m ->
                 val liveText = live?.takeIf { it.messageId == m.id }
-                MessageItem(app, c, m, tree, liveText?.text, busy, onEdit = { editing = it }, onSaveFiles = { saveFiles = it })
+                MessageItem(app, c, m, tree, liveText?.text, busy, onEdit = { editing = it }, onSaveFiles = { saveFiles = it }, onPreview = { preview = it })
             }
             live?.let { l ->
                 if (l.conversationId == id && thread.none { it.id == l.messageId }) item(key = l.messageId) { LiveItem(l.text, l.phase, l.location) }
@@ -389,6 +391,7 @@ private fun Conversation(app: KilnApp, id: String, onOpenModels: () -> Unit, onB
         }
     }
 
+    preview?.let { html -> PreviewDialog(html) { preview = null } }
     saveFiles?.let { files -> SaveFilesDialog(app, c.title, files) { saveFiles = null } }
     attachNoteGlobal?.let { n -> AlertDialog(onDismissRequest = { attachNoteGlobal = null }, confirmButton = { TextButton({ attachNoteGlobal = null }) { Text("OK") } }, text = { Text(n) }) }
 
@@ -434,7 +437,7 @@ fun LocationBadge(location: ProcessingLocation, detail: String) {
 
 @Composable
 private fun MessageItem(app: KilnApp, c: ConversationEntity, m: MessageEntity, tree: MessageTree<MessageEntity>, liveText: String?, busy: Boolean,
-                        onEdit: (MessageEntity) -> Unit, onSaveFiles: (List<CodeFile>) -> Unit) {
+                        onEdit: (MessageEntity) -> Unit, onSaveFiles: (List<CodeFile>) -> Unit, onPreview: (String) -> Unit) {
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
     val isUser = m.role == "user"
@@ -472,6 +475,8 @@ private fun MessageItem(app: KilnApp, c: ConversationEntity, m: MessageEntity, t
             if (!isUser && !busy) IconButton(onClick = { app.chat.regenerate(c.id, m.id) }) { Icon(Icons.Outlined.Refresh, "Regenerate", Modifier.size(18.dp)) }
             if (!isUser && liveText == null) {
                 val files = remember(m.content) { CodeFiles.unique(CodeFiles.extract(m.content)) }
+                val page = remember(m.content) { CodeFiles.previewHtml(files) }
+                if (page != null) TextButton(onClick = { onPreview(page) }) { Icon(Icons.Outlined.PlayArrow, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Preview") }
                 if (files.isNotEmpty()) TextButton(onClick = { onSaveFiles(files) }) {
                     Icon(Icons.Outlined.FolderZip, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp))
                     Text(if (files.size == 1) "Save file" else "Save ${files.size} files")
@@ -553,4 +558,45 @@ private fun SaveFilesDialog(app: KilnApp, title: String, initial: List<CodeFile>
             }, enabled = valid && project.isNotBlank()) { Text("New project") }
         }
     }, dismissButton = { TextButton(onDismiss) { Text("Close") } })
+}
+
+
+/**
+ * Renders model-written HTML/SVG. The page is untrusted: JavaScript runs (so games and
+ * demos work) but the WebView has no file/content access, no network (blocked below),
+ * and no way to reach Kiln's data.
+ */
+@Composable
+private fun PreviewDialog(html: String, onDismiss: () -> Unit) {
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxSize().padding(12.dp), shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surface) {
+            Column {
+                Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Preview", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                    Text("Runs in a sandbox: no network, no access to Kiln's data.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    IconButton(onDismiss) { Icon(Icons.Outlined.Close, "Close preview") }
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                androidx.compose.ui.viewinterop.AndroidView(modifier = Modifier.fillMaxSize(), factory = { c ->
+                    android.webkit.WebView(c).apply {
+                        settings.javaScriptEnabled = true
+                        settings.allowFileAccess = false
+                        settings.allowContentAccess = false
+                        settings.domStorageEnabled = false
+                        settings.blockNetworkLoads = true
+                        settings.javaScriptCanOpenWindowsAutomatically = false
+                        settings.setSupportMultipleWindows(false)
+                        webViewClient = object : android.webkit.WebViewClient() {
+                            override fun shouldOverrideUrlLoading(v: android.webkit.WebView, r: android.webkit.WebResourceRequest) = true
+                            override fun shouldInterceptRequest(v: android.webkit.WebView, r: android.webkit.WebResourceRequest): android.webkit.WebResourceResponse? =
+                                if (r.url.scheme == "data" || r.url.toString() == "about:blank" || r.url.toString().startsWith("https://kiln.preview/")) null
+                                else android.webkit.WebResourceResponse("text/plain", "utf-8", java.io.ByteArrayInputStream(ByteArray(0)))
+                        }
+                        setBackgroundColor(android.graphics.Color.WHITE)
+                        loadDataWithBaseURL("https://kiln.preview/", html, "text/html", "utf-8", null)
+                    }
+                })
+            }
+        }
+    }
 }

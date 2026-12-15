@@ -98,7 +98,7 @@ class AgentService(
         if (fresh) {
             history.clear()
             _run.value = AgentRun(p.name, modelRef.orEmpty())
-            history += PromptMessage(Role.System, AgentProtocol.systemPrompt(p.name, tree(p), allTools()))
+            history += PromptMessage(Role.System, AgentProtocol.systemPrompt(p.name, tree(p), allTools(p)))
         }
         project = p
         add(AgentStep.Task(task))
@@ -127,7 +127,8 @@ class AgentService(
         return b.size
     }
 
-    private fun allTools() = AgentProtocol.builtinTools + extraTools().flatMap { it.tools() }
+    /** Git tools are offered only in a Git repository, so small models don't keep calling them and failing. */
+    private fun allTools(p: Project) = AgentProtocol.builtinTools.filter { p.isGit || !it.name.startsWith("git_") } + extraTools().flatMap { it.tools() }
 
     private fun tree(p: Project): String {
         val list = runCatching { p.fs.list("", recursive = true, limit = 300) }.getOrDefault(emptyList())
@@ -136,6 +137,8 @@ class AgentService(
 
     private suspend fun loop(p: Project, modelRef: String?) {
         val max = settings.value[Settings.agentMaxSteps]
+        var lastSig: String? = null
+        var repeats = 0
         try {
             while (true) {
                 update { it.copy(status = RunStatus.Thinking, streaming = "") }
@@ -169,6 +172,22 @@ class AgentService(
                     update { it.copy(status = RunStatus.Stopped) }
                     return
                 }
+                // Small models can get stuck repeating one call. Refuse an immediate repeat once,
+                // then stop the run instead of burning the step budget.
+                val sig = call.tool + call.args.toSortedMap().toString()
+                repeats = if (sig == lastSig) repeats + 1 else 0
+                lastSig = sig
+                if (repeats >= 2) {
+                    add(AgentStep.Problem("The model kept repeating the same action (${call.tool}). Stopped. Rephrase the task or try a larger model."))
+                    update { it.copy(status = RunStatus.Stopped) }
+                    return
+                }
+                if (repeats == 1) {
+                    add(AgentStep.Problem("Skipped a repeat of the previous ${call.tool} call."))
+                    history += PromptMessage(Role.User, "You just made this exact ${call.tool} call; its result is above and will not change. " +
+                        "Do not repeat it. Take a different step, or reply without a tool block to finish.")
+                    continue
+                }
                 update { it.copy(toolCalls = it.toolCalls + 1) }
                 history += PromptMessage(Role.User, act(p, call))
             }
@@ -182,8 +201,8 @@ class AgentService(
 
     /** Runs one tool call (with approval when needed) and returns the text sent back to the model. */
     private suspend fun act(p: Project, call: ToolCall): String {
-        val spec = allTools().firstOrNull { it.name == call.tool }
-            ?: return "Unknown tool \"${call.tool}\". Available: ${allTools().joinToString { it.name }}."
+        val spec = allTools(p).firstOrNull { it.name == call.tool }
+            ?: return "Unknown tool \"${call.tool}\". Available: ${allTools(p).joinToString { it.name }}."
         val (preview, summary) = runCatching { describe(p, call) }.getOrElse { e ->
             add(AgentStep.Action(call, spec.risk, null, "${call.tool}: ${e.message}", ActionState.Failed, e.message))
             return AgentProtocol.toolResult(call, "Error: ${e.message}")

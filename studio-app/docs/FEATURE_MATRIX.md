@@ -38,8 +38,10 @@ Nothing has been run on the Xiaomi Pad 8 by the developer yet; GPU/NPU accelerat
 | Providers | Daily request/token limits and usage | Tested | Limit rules unit-tested |
 | Chat | Messages kept when a conversation is updated | Tested | Fix: REPLACE had cascaded deletes |
 | Chat | Save code from replies as files, a .zip or a new project | Tested | File naming and zip unit-tested; save dialog UI not yet run |
+| Chat | Sandboxed preview of HTML/CSS/JS and SVG from replies | Implemented | Page assembly tested; WebView needs a device |
 | Chat | Image attachments and document text in chat | Tested | Provider path tested; local vision path host-tested |
 | Agent | Coding agent with approvals, diffs and undo | Tested | Scripted model behind a fake LAN server |
+| Agent | Repeat-call guard; Git tools only in Git repositories | Tested |  |
 | Agent | Project-scoped filesystem | Tested |  |
 | Code | Projects, templates, import/export | Implemented |  |
 | Code | Code editor with diff view | Implemented | Compiles; not yet run on a device |
