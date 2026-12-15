@@ -1,0 +1,2 @@
+-keep class app.kiln.sd.SdNative { *; }
+-keep class app.kiln.sd.SdNative$Sink { *; }

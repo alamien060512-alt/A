@@ -77,6 +77,7 @@ android {
 dependencies {
     implementation(project(":core"))
     implementation(project(":llama"))
+    implementation(project(":sdimage"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.jgit)
     implementation(libs.documentfile)

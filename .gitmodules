@@ -2,3 +2,6 @@
 	path = studio-app/third_party/llama.cpp
 	url = https://github.com/ggml-org/llama.cpp
 	branch = master
+[submodule "studio-app/third_party/stable-diffusion.cpp"]
+	path = studio-app/third_party/stable-diffusion.cpp
+	url = https://github.com/leejet/stable-diffusion.cpp
