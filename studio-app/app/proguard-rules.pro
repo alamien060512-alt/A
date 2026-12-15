@@ -9,3 +9,9 @@
 -dontwarn org.ietf.jgss.**
 -dontwarn org.slf4j.**
 -dontwarn com.jcraft.jsch.**
+
+# PDFBox loads fonts/resources and some classes by name.
+-keep class com.tom_roush.** { *; }
+-dontwarn com.tom_roush.**
+-dontwarn com.gemalto.jp2.**
+-dontwarn org.bouncycastle.**

@@ -48,6 +48,9 @@ class KilnApp : Application() {
     lateinit var git: app.kiln.git.GitService; private set
     lateinit var gateway: app.kiln.inference.ModelGateway; private set
     lateinit var agent: app.kiln.agent.AgentService; private set
+    lateinit var media: app.kiln.media.MediaService; private set
+    val recorder by lazy { app.kiln.media.Recorder(scope) }
+    val speech by lazy { app.kiln.media.Speech(this) }
     /** Extra agent tools (MCP servers); filled in by the MCP feature. */
     val toolProviders = java.util.concurrent.CopyOnWriteArrayList<app.kiln.agent.ToolProvider>()
     private val shells = HashMap<String, app.kiln.terminal.ShellSession>()
@@ -84,15 +87,18 @@ class KilnApp : Application() {
         git = app.kiln.git.GitService(secrets)
         gateway = app.kiln.inference.ModelGateway(this, settings, inference, models, providers)
         agent = app.kiln.agent.AgentService(gateway, git, settings, scope, ::shellEnv) { toolProviders.toList() }
+        media = app.kiln.media.MediaService(this, gateway, providers)
+        scope.launch { media.refresh() }
         refreshHardware()
         WorkService.follow(this, scope, currentWork)
     }
 
     /** What long-running work is in progress, as notification text; null when idle. */
     val currentWork: StateFlow<String?> by lazy {
-        combine(chat.live, engine.state, models.transfers, agent.run) { live, engine, transfers, agentRun ->
+        combine(chat.live, engine.state, models.transfers, agent.run, media.busy) { live, engine, transfers, agentRun, mediaBusy ->
             when {
                 live != null -> if (live.phase.startsWith("Loading")) live.phase else "Writing a reply…"
+                mediaBusy != null -> mediaBusy
                 agentRun?.status == app.kiln.agent.RunStatus.Thinking -> "Coding agent is working…"
                 engine is EngineState.Loading -> "Loading model…"
                 transfers.values.any { it is TransferState.Verifying } -> "Verifying a download…"
@@ -106,7 +112,11 @@ class KilnApp : Application() {
         chat.stop()
         agent.stop()
         engine.stop()
+        if (::media.isInitialized) mediaJobs.forEach { it.cancel() }
     }
+
+    /** Media tasks started from the UI, so the notification's Stop can cancel them. */
+    val mediaJobs = java.util.concurrent.CopyOnWriteArraySet<kotlinx.coroutines.Job>()
 
     fun refreshHardware() = scope.launch(Dispatchers.IO) {
         val runtime = runCatching { engine.runtimeInfo() }.onFailure { _runtimeError.value = it.message ?: it.toString() }.getOrNull()

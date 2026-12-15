@@ -29,6 +29,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AttachFile
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ChevronLeft
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.ContentCopy
@@ -64,6 +66,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
@@ -71,6 +75,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.kiln.KilnApp
 import app.kiln.chat.ChatExport
+import app.kiln.media.MediaCodecs
 import app.kiln.core.chat.MessageTree
 import app.kiln.core.chat.ProcessingLocation
 import app.kiln.core.chat.ProcessingMode
@@ -299,6 +304,32 @@ private fun Conversation(app: KilnApp, id: String, onOpenModels: () -> Unit, onB
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
+        var pending by remember(id) { mutableStateOf<List<ByteArray>>(emptyList()) }
+        var attachNote by remember(id) { mutableStateOf<String?>(null) }
+        var attachMenu by remember { mutableStateOf(false) }
+        val ctx = LocalContext.current
+        val pickImages = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(4)) { uris ->
+            scope.launch {
+                val r = withContext(Dispatchers.IO) { uris.map { u -> runCatching { MediaCodecs.imageToJpeg(ctx, u) } } }
+                pending = (pending + r.mapNotNull { it.getOrNull() }).take(4)
+                attachNote = if (r.any { it.isFailure }) "Some images could not be read." else visionNote(app, current)
+            }
+        }
+        val takePhoto = rememberLauncherForActivityResult(ActivityResultContracts.TakePicturePreview()) { bmp ->
+            if (bmp != null) { pending = (pending + MediaCodecs.jpeg(bmp)).take(4); attachNote = visionNote(app, current) }
+        }
+        val pickDoc = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+            if (uri != null) scope.launch {
+                runCatching { app.media.extract(uri) }.fold({ d ->
+                    val body = d.sections.joinToString("\n\n") { it.text }
+                    val cut = body.take(24_000)
+                    input = (input.trimEnd() + "\n\n" + "Document \"${d.title}\"" + (if (cut.length < body.length) " (first ${cut.length} of ${body.length} characters)" else "") +
+                        ":\n```\n" + cut + "\n```\n").trimStart()
+                    attachNote = null
+                }, { attachNote = it.message })
+            }
+        }
+
         LazyColumn(state = listState, modifier = Modifier.weight(1f).fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(s.lg),
             verticalArrangement = Arrangement.spacedBy(s.md)) {
             if (thread.isEmpty() && !busy) item {
@@ -315,17 +346,31 @@ private fun Conversation(app: KilnApp, id: String, onOpenModels: () -> Unit, onB
         }
 
         // Composer
+        if (pending.isNotEmpty() || attachNote != null) Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            pending.forEachIndexed { i, b -> Thumb(b, Modifier.size(56.dp)) { pending = pending.filterIndexed { j, _ -> j != i } } }
+            attachNote?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f)) }
+        }
         Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.Bottom) {
+            Box {
+                IconButton({ attachMenu = true }, enabled = !busy) { Icon(Icons.Outlined.AttachFile, "Attach") }
+                DropdownMenu(attachMenu, { attachMenu = false }) {
+                    DropdownMenuItem({ Text("Images") }, { attachMenu = false; pickImages.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) })
+                    DropdownMenuItem({ Text("Take photo") }, { attachMenu = false; runCatching { takePhoto.launch(null) }.onFailure { attachNote = "No camera app is available." } })
+                    DropdownMenuItem({ Text("Document (insert its text)") }, { attachMenu = false; pickDoc.launch(arrayOf("*/*")) })
+                }
+            }
             OutlinedTextField(input, { input = it }, placeholder = { Text(current?.let { "Message ${it.label} (${it.location.label})" } ?: "Choose a model first") },
                 modifier = Modifier.weight(1f).heightIn(min = 52.dp, max = 220.dp), maxLines = 8)
             Spacer(Modifier.width(8.dp))
             if (busy) FilledIconButton(onClick = { app.chat.stop() }) { Icon(Icons.Outlined.Stop, "Stop generating") }
-            else FilledIconButton(enabled = input.isNotBlank(), onClick = {
-                val text = input
-                input = ""
+            else FilledIconButton(enabled = input.isNotBlank() || pending.isNotEmpty(), onClick = {
+                val text = input.ifBlank { "Describe this image." }
+                val imgs = pending
+                input = ""; pending = emptyList(); attachNote = null
                 scope.launch {
                     if (c.modelRef == null && targets.isNotEmpty()) app.db.chat().upsert(c.copy(modelRef = targets.first().ref))
-                    app.chat.send(id, text)
+                    app.chat.send(id, text, imgs)
                 }
             }) { Icon(Icons.AutoMirrored.Outlined.Send, "Send") }
         }
@@ -382,6 +427,10 @@ private fun MessageItem(app: KilnApp, c: ConversationEntity, m: MessageEntity, t
         Text(if (isUser) "You" else "Assistant", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         val content = liveText ?: m.content
         if (isUser) {
+            val imgs = remember(m.id) { app.chat.images(m.id) }
+            if (imgs.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                imgs.forEach { f -> Thumb(remember(f) { f.readBytes() }, Modifier.size(width = 160.dp, height = 120.dp), null) }
+            }
             Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
                 Text(content, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(12.dp))
             }
@@ -410,5 +459,27 @@ private fun MessageItem(app: KilnApp, c: ConversationEntity, m: MessageEntity, t
                 IconButton(enabled = idx < siblings.size - 1 && !busy, onClick = { scope.launch { app.chat.switchBranch(c.id, siblings[idx + 1].id) } }) { Icon(Icons.Outlined.ChevronRight, "Next branch") }
             }
         }
+    }
+}
+
+
+/** Says up front when the chosen model cannot take images, instead of failing after Send. */
+private fun visionNote(app: KilnApp, t: Target?): String? = when {
+    t == null -> null
+    t.location != ProcessingLocation.Local -> "Images are sent to ${t.label} with the message. The provider's model must accept images."
+    else -> app.models.find(t.ref)?.let { m ->
+        if (app.models.projectorFor(m) == null) "${m.name} cannot see images: pair a projector in Model Manager or pick a vision model." else null
+    }
+}
+
+@Composable
+private fun Thumb(bytes: ByteArray, modifier: Modifier, onRemove: (() -> Unit)?) {
+    val bmp = remember(bytes) { android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() }
+    Box(modifier) {
+        bmp?.let { androidx.compose.foundation.Image(it, "Attached image", Modifier.fillMaxSize().clip(RoundedCornerShape(6.dp)),
+            contentScale = androidx.compose.ui.layout.ContentScale.Crop) }
+        onRemove?.let { IconButton(it, Modifier.align(Alignment.TopEnd).size(22.dp)) {
+            Surface(shape = RoundedCornerShape(11.dp), color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)) { Icon(Icons.Outlined.Close, "Remove image", Modifier.size(16.dp)) }
+        } }
     }
 }

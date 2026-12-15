@@ -41,6 +41,9 @@ android {
                     "-DLLAMA_BUILD_SERVER=OFF",
                     "-DLLAMA_OPENSSL=OFF",
                     "-DLLAMA_CURL=OFF",
+                    // libmtmd: image and audio input for vision/audio models (projector GGUFs).
+                    "-DLLAMA_BUILD_MTMD=ON",
+                    "-DLLAMA_SUBPROCESS=OFF",
                     // CPU backend is built in several variants (armv8.0 .. armv9 + i8mm/SVE)
                     // and the best one for the actual chip is picked at runtime.
                     "-DGGML_NATIVE=OFF",

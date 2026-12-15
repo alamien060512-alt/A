@@ -77,6 +77,7 @@ import app.kiln.ui.workspace.GitScreen
 import app.kiln.ui.workspace.ProjectsScreen
 import app.kiln.ui.workspace.TerminalScreen
 import app.kiln.ui.screens.PlannedScreen
+import app.kiln.ui.screens.MultimodalScreen
 import app.kiln.ui.screens.SettingsScreen
 import app.kiln.ui.theme.LocalReduceMotion
 import app.kiln.core.AppBrand
@@ -137,6 +138,7 @@ fun AppShell(app: KilnApp, settings: SettingsSnapshot) {
             Destination.Terminal -> TerminalScreen(app, navigate)
             Destination.Git -> GitScreen(app, navigate)
             Destination.Agent -> AgentScreen(app, navigate)
+            Destination.Multimodal -> MultimodalScreen(app)
             else -> PlannedScreen(current)
         }
     }

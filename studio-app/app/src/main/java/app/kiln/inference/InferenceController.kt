@@ -119,4 +119,14 @@ class InferenceController(
     }
 
     suspend fun unload() = lock.withLock { engine.unload() }
+
+    /** Attaches [projector] to the loaded model (once) and checks it accepts the media being sent. */
+    suspend fun ensureProjector(model: InstalledModel, projector: InstalledModel?, image: Boolean, audio: Boolean) {
+        val loaded = engine.loaded ?: throw LlamaException("No model is loaded.")
+        val proj = projector ?: throw LlamaException("${model.name} has no image/audio projector. Pair one in Model Manager, or pick a vision model.")
+        val attached = engine.projector?.takeIf { it.path == proj.file.absolutePath }
+            ?: engine.attachProjector(proj.file.absolutePath, loaded.params.threads, loaded.params.device.isNotEmpty())
+        if (image && !attached.vision) throw LlamaException("${proj.name} does not accept images.")
+        if (audio && !attached.audio) throw LlamaException("${proj.name} does not accept audio. Use an audio model such as Qwen2.5-Omni.")
+    }
 }

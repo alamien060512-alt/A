@@ -11,7 +11,7 @@ add_subdirectory(${LLAMA_SRC} build-llama)
 add_library(kiln_llama SHARED kiln_llama.cpp)
 target_include_directories(kiln_llama PRIVATE ${LLAMA_SRC}/include ${LLAMA_SRC}/ggml/include)
 target_compile_options(kiln_llama PRIVATE -Wno-deprecated-declarations)
-target_link_libraries(kiln_llama llama ggml android log)
+target_link_libraries(kiln_llama llama ggml mtmd android log)
 
 # Hexagon (NPU) skeleton libraries are built by ExternalProjects, which Gradle does not
 # package. Copy them where the module's jniLibs pick them up.

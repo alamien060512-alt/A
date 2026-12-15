@@ -140,6 +140,7 @@ class LlamaEngine(private val context: Context) {
         runtimeInfo()
         return withContext(dispatcher) {
             if (handle != 0L) { LlamaNative.nativeUnload(handle); handle = 0L }
+            projector = null
             _state.value = EngineState.Loading(path)
             val t0 = System.nanoTime()
             val h = LlamaNative.nativeLoad(path, params.contextLength, params.threads, params.batchSize, params.useMmap, params.flashAttention, params.device, params.gpuLayers)
@@ -183,6 +184,7 @@ class LlamaEngine(private val context: Context) {
 
     suspend fun unload() = withContext(dispatcher) {
         if (handle != 0L) { LlamaNative.nativeUnload(handle); handle = 0L }
+        projector = null
         _state.value = EngineState.Idle
     }
 
@@ -205,33 +207,51 @@ class LlamaEngine(private val context: Context) {
      * Streams a reply. Cancelling the collector stops generation at the next
      * token; [stop] also interrupts prompt processing.
      */
-    fun generate(messages: List<PromptMessage>, sampling: SamplingParams): Flow<GenerationEvent> = callbackFlow {
+    fun generate(messages: List<PromptMessage>, sampling: SamplingParams): Flow<GenerationEvent> = run(messages, sampling, null)
+
+    /**
+     * Streams a reply about [media] (image or audio file bytes) using the attached projector.
+     * The last user message gets one media marker per item, placed before its text.
+     */
+    fun generateWithMedia(messages: List<PromptMessage>, media: List<ByteArray>, sampling: SamplingParams): Flow<GenerationEvent> = run(messages, sampling, media)
+
+    private fun run(messages: List<PromptMessage>, sampling: SamplingParams, media: List<ByteArray>?): Flow<GenerationEvent> = callbackFlow {
         val job = launch(dispatcher) {
             if (handle == 0L) { close(LlamaException("No model is loaded.")); return@launch }
-            val (prompt, fallback) = format(messages)
+            if (media != null && projector == null) { close(LlamaException("No vision/audio projector is attached to this model.")); return@launch }
+            val msgs = if (media == null) messages else {
+                val marker = LlamaNative.nativeMediaMarker()
+                val i = messages.indexOfLast { it.role == app.kiln.core.chat.Role.User }
+                messages.mapIndexed { j, m -> if (j == i) m.copy(content = marker.repeat(media.size) + "\n" + m.content) else m }
+            }
+            val (prompt, fallback) = format(msgs)
             val stops = sampling.stopSequences + if (fallback) ChatMlFormatter.stops else emptyList()
             val decoder = Utf8StreamDecoder()
             val filter = StopSequenceFilter(stops)
             val stats = LongArray(5)
             val scope = this
-            val rc = LlamaNative.nativeGenerate(
+            val sink = TokenSink { bytes ->
+                val shown = filter.push(decoder.feed(bytes))
+                if (shown.isNotEmpty()) trySend(GenerationEvent.Text(shown))
+                !filter.stopped && scope.isActive
+            }
+            val rc = if (media == null) LlamaNative.nativeGenerate(
                 handle, prompt.toByteArray(),
                 sampling.temperature, sampling.topP, sampling.topK, sampling.minP,
-                sampling.repeatPenalty, sampling.repeatLastN, sampling.seed, sampling.maxTokens,
-                { bytes ->
-                    val shown = filter.push(decoder.feed(bytes))
-                    if (shown.isNotEmpty()) trySend(GenerationEvent.Text(shown))
-                    !filter.stopped && scope.isActive
-                },
-                stats,
+                sampling.repeatPenalty, sampling.repeatLastN, sampling.seed, sampling.maxTokens, sink, stats,
+            ) else LlamaNative.nativeGenerateMedia(
+                handle, prompt.toByteArray(), media.toTypedArray(),
+                sampling.temperature, sampling.topP, sampling.topK, sampling.minP,
+                sampling.repeatPenalty, sampling.repeatLastN, sampling.seed, sampling.maxTokens, sink, stats,
             )
             val tail = filter.push(decoder.finish()) + filter.finish()
             if (tail.isNotEmpty()) trySend(GenerationEvent.Text(tail))
             val s = GenerationStats(stats[0], stats[4], stats[1] / 1000.0, stats[2], stats[3] / 1000.0)
+            val detail = LlamaNative.nativeLastError().trim()
             when (rc) {
-                LlamaNative.Status.ERR_TOKENIZE -> close(LlamaException("The prompt could not be tokenized."))
-                LlamaNative.Status.ERR_PROMPT_TOO_LONG -> close(LlamaException("The conversation is longer than the model's context window."))
-                LlamaNative.Status.ERR_DECODE -> close(LlamaException("Inference failed: ${LlamaNative.nativeLastError().trim()}"))
+                LlamaNative.Status.ERR_TOKENIZE -> close(LlamaException(if (media != null && detail.isNotEmpty()) "Media input failed: $detail" else "The prompt could not be tokenized."))
+                LlamaNative.Status.ERR_PROMPT_TOO_LONG -> close(LlamaException(if (detail.isNotEmpty() && media != null) "Too long: $detail" else "The conversation is longer than the model's context window."))
+                LlamaNative.Status.ERR_DECODE -> close(LlamaException("Inference failed: $detail"))
                 else -> {
                     val reason = when {
                         filter.stopped -> FinishReason.StopSequence
@@ -246,6 +266,19 @@ class LlamaEngine(private val context: Context) {
             }
         }
         awaitClose { if (job.isActive) stop() }
+    }
+
+    /** The projector attached to the loaded model: its path and what it accepts. */
+    data class Projector(val path: String, val vision: Boolean, val audio: Boolean)
+    @Volatile var projector: Projector? = null; private set
+
+    /** Attaches a projector (mmproj) to the loaded model; it is dropped when the model unloads. */
+    suspend fun attachProjector(path: String, threads: Int, useGpu: Boolean): Projector = withContext(dispatcher) {
+        check(handle != 0L) { "No model loaded" }
+        projector?.takeIf { it.path == path }?.let { return@withContext it }
+        val caps = LlamaNative.nativeMtmdLoad(handle, path, threads, useGpu)
+        if (caps < 0) { projector = null; throw LlamaException(LlamaNative.nativeLastError().trim().ifEmpty { "The projector does not fit this model." }) }
+        Projector(path, caps and 1 != 0, caps and 2 != 0).also { projector = it }
     }
 
     /** Safe from any thread at any time, including while a model is unloading. */

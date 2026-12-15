@@ -1,0 +1,191 @@
+package app.kiln
+
+import android.net.Uri
+import androidx.test.core.app.ApplicationProvider
+import app.kiln.core.chat.ProcessingLocation
+import app.kiln.core.settings.Settings
+import app.kiln.inference.GatewayException
+import app.kiln.media.MediaCodecs
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.BufferedInputStream
+import java.io.File
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+import kotlin.concurrent.thread
+
+/** Documents, images, audio and image generation against a fake OpenAI-compatible LAN server. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class MediaFlowTest {
+    private lateinit var server: ServerSocket
+    private val requests = mutableListOf<Pair<String, String>>()
+    private val png = byteArrayOf(0x89.toByte(), 'P'.code.toByte(), 'N'.code.toByte(), 'G'.code.toByte(), 1, 2, 3)
+
+    @Before fun start() {
+        server = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
+        thread(isDaemon = true) {
+            while (!server.isClosed) {
+                val sock = runCatching { server.accept() }.getOrNull() ?: break
+                sock.use { s ->
+                    val input = BufferedInputStream(s.getInputStream())
+                    fun line(): String { val sb = StringBuilder(); while (true) { val c = input.read(); if (c < 0 || c == '\n'.code) break; if (c != '\r'.code) sb.append(c.toChar()) }; return sb.toString() }
+                    val path = line().split(' ')[1]
+                    val headers = generateSequence { line().takeIf { it.isNotEmpty() } }.associate { it.substringBefore(':').lowercase() to it.substringAfter(':').trim() }
+                    val len = headers["content-length"]?.toInt() ?: 0
+                    val body = ByteArray(len).also { var o = 0; while (o < len) { val n = input.read(it, o, len - o); if (n < 0) break; o += n } }
+                    synchronized(requests) { requests += path to body.toString(Charsets.ISO_8859_1) }
+                    val (type, out) = when {
+                        path.endsWith("/images/generations") -> "application/json" to JSONObject().put("data", org.json.JSONArray().put(JSONObject().put("b64_json",
+                            java.util.Base64.getEncoder().encodeToString(png)))).toString().toByteArray()
+                        path.endsWith("/audio/transcriptions") -> "application/json" to """{"text":"hello world"}""".toByteArray()
+                        else -> "text/event-stream" to listOf(JSONObject().put("choices", org.json.JSONArray().put(JSONObject().put("delta",
+                            JSONObject().put("content", "The answer is 42 [1].")))).toString(), "[DONE]").joinToString("") { "data: $it\n\n" }.toByteArray()
+                    }
+                    s.getOutputStream().apply {
+                        write("HTTP/1.1 200 OK\r\nContent-Type: $type\r\nContent-Length: ${out.size}\r\nConnection: close\r\n\r\n".toByteArray()); write(out); flush()
+                    }
+                }
+            }
+        }
+    }
+
+    @After fun stop() { server.close(); ApplicationProvider.getApplicationContext<KilnApp>().db.close() }
+
+    private suspend fun setup(app: KilnApp, mode: String = "lan"): String {
+        app.settingsRepo.set(Settings.processingMode, mode)
+        withTimeout(5000) { while (app.settings.value[Settings.processingMode] != mode) kotlinx.coroutines.delay(20) }
+        val p = app.providers.save(null, "Fake", ProcessingLocation.Lan, "http://127.0.0.1:${server.localPort}/v1", "m", null, 0, 0, true)
+        return "provider:${p.id}"
+    }
+
+    private fun docx(dir: File, text: String) = File(dir, "notes.docx").apply {
+        ZipOutputStream(outputStream()).use { z ->
+            z.putNextEntry(ZipEntry("word/document.xml"))
+            z.write("""<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>$text</w:t></w:r></w:p></w:body></w:document>""".toByteArray())
+            z.closeEntry()
+        }
+    }
+
+    @Test fun documentsAreExtractedStoredAndAnsweredWithCitations() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<KilnApp>()
+        val ref = setup(app)
+        val f = docx(app.cacheDir, "The launch code is 42 and the colour is teal.")
+        val doc = app.media.importDocument(Uri.fromFile(f))
+        assertEquals("notes.docx", doc.title)
+        assertTrue(doc.sections.single().text.contains("colour is teal"))
+        assertEquals(listOf(doc.id), app.media.documents.value.map { it.id })
+
+        val answer = app.media.askDocument(ref, doc, "What is the launch code?").toList().joinToString("")
+        assertEquals("The answer is 42 [1].", answer)
+        val sent = JSONObject(requests.last().second).getJSONArray("messages").getJSONObject(0).getString("content")
+        assertTrue("passages are numbered", sent.contains("[1] (document)") || sent.contains("[1] ("))
+        assertTrue(sent.contains("launch code is 42"))
+        assertTrue(sent.contains("Question: What is the launch code?"))
+
+        app.media.delete(doc)
+        assertTrue(app.media.documents.value.isEmpty())
+    }
+
+    @Test fun pdfTextIsReadPerPage() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<KilnApp>()
+        com.tom_roush.pdfbox.android.PDFBoxResourceLoader.init(app)
+        val f = File(app.cacheDir, "two.pdf")
+        com.tom_roush.pdfbox.pdmodel.PDDocument().use { d ->
+            listOf("First page says alpha.", "Second page says beta.").forEach { t ->
+                val page = com.tom_roush.pdfbox.pdmodel.PDPage(); d.addPage(page)
+                com.tom_roush.pdfbox.pdmodel.PDPageContentStream(d, page).use { cs ->
+                    cs.beginText(); cs.setFont(com.tom_roush.pdfbox.pdmodel.font.PDType1Font.HELVETICA, 12f); cs.newLineAtOffset(72f, 700f); cs.showText(t); cs.endText()
+                }
+            }
+            d.save(f)
+        }
+        val doc = app.media.importDocument(Uri.fromFile(f))
+        assertEquals("PDF", doc.kind)
+        assertEquals(false, doc.scanned)
+        assertEquals(listOf("page 1", "page 2"), doc.sections.map { it.label })
+        assertTrue(doc.sections[1].text.contains("beta"))
+    }
+
+    @Test fun imagesGoAsContentPartsAndModeIsEnforced() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<KilnApp>()
+        val ref = setup(app)
+        app.media.askImages(ref, listOf(byteArrayOf(1, 2, 3)), "What is this?").toList()
+        val msg = JSONObject(requests.last().second).getJSONArray("messages").getJSONObject(0)
+        val parts = msg.getJSONArray("content")
+        assertEquals("image_url", parts.getJSONObject(0).getString("type"))
+        assertTrue(parts.getJSONObject(0).getJSONObject("image_url").getString("url").startsWith("data:image/jpeg;base64,AQID"))
+        assertEquals("What is this?", parts.getJSONObject(1).getString("text"))
+
+        // Local-only mode: nothing may be sent to the LAN provider.
+        app.settingsRepo.set(Settings.processingMode, "local")
+        withTimeout(5000) { while (app.settings.value[Settings.processingMode] != "local") kotlinx.coroutines.delay(20) }
+        val before = requests.size
+        try { app.media.askImages(ref, listOf(byteArrayOf(1)), "x").toList(); fail("should be blocked") }
+        catch (e: GatewayException) { assertTrue(e.message!!.startsWith("Blocked")) }
+        try { app.media.generateImage(ref, "a cat", "512x512"); fail("should be blocked") }
+        catch (e: GatewayException) { assertTrue(e.message!!.startsWith("Blocked")) }
+        assertEquals(before, requests.size)
+        assertEquals(null, app.media.busy.value)
+    }
+
+    @Test fun transcriptionAndImageGenerationUseProviderEndpoints() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<KilnApp>()
+        val ref = setup(app)
+        val wav = MediaCodecs.wav(FloatArray(1600) { kotlin.math.sin(it / 5f) * 0.3f }, 16_000)
+        assertEquals("hello world", app.media.transcribe(ref, wav, "en"))
+        val (path, body) = requests.last()
+        assertTrue(path.endsWith("/audio/transcriptions"))
+        assertTrue(body.contains("name=\"model\"\r\n\r\nm\r\n"))
+        assertTrue(body.contains("name=\"language\"\r\n\r\nen\r\n"))
+        assertTrue(body.contains("RIFF"))
+
+        val img = app.media.generateImage(ref, "a teal kiln", "512x512")
+        assertTrue(img.exists())
+        assertTrue(img.readBytes().contentEquals(png))
+        assertEquals("a teal kiln", JSONObject(requests.last().second).getString("prompt"))
+    }
+
+    @Test fun chatSendsAttachedImagesWithTheLastMessageOnly() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<KilnApp>()
+        val ref = setup(app)
+        val conv = app.chat.newConversation(ref)
+        app.chat.send(conv, "What is in this picture?", listOf(byteArrayOf(9, 9, 9)))
+        withTimeout(10_000) { while (app.chat.live.value == null && requests.isEmpty()) kotlinx.coroutines.delay(20); while (app.chat.live.value != null) kotlinx.coroutines.delay(20) }
+        val msgs = JSONObject(requests.last().second).getJSONArray("messages")
+        val user = msgs.getJSONObject(msgs.length() - 1)
+        val parts = user.getJSONArray("content")
+        assertTrue(parts.getJSONObject(0).getJSONObject("image_url").getString("url").endsWith("base64,CQkJ"))
+        // The image is kept with the message (and survives an edit).
+        val tree = app.chat.tree(conv)
+        val userMsg = tree.thread(app.db.chat().getConversation(conv)!!.activeLeafId).first { it.role == "user" }
+        assertEquals(1, app.chat.images(userMsg.id).size)
+        // A follow-up without images sends plain text content for every message.
+        app.chat.send(conv, "And now?")
+        withTimeout(10_000) { while (requests.size < 2) kotlinx.coroutines.delay(20); while (app.chat.live.value != null) kotlinx.coroutines.delay(20) }
+        val second = JSONObject(requests.last().second).getJSONArray("messages")
+        for (i in 0 until second.length()) assertTrue(second.getJSONObject(i).get("content") is String)
+    }
+
+    @Test fun wavAndResampling() {
+        val w = MediaCodecs.wav(FloatArray(16_000) { 0.5f }, 16_000)
+        assertEquals(44 + 32_000, w.size)
+        assertEquals("RIFF", String(w, 0, 4)); assertEquals("WAVE", String(w, 8, 4))
+        val r = MediaCodecs.resample(FloatArray(48_000) { 0.25f }, 48_000, 16_000)
+        assertEquals(16_000, r.size)
+        assertEquals(0.25f, r[8000], 1e-6f)
+    }
+}

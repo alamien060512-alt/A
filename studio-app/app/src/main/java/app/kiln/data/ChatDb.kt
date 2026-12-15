@@ -14,6 +14,7 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Transaction
 import androidx.room.Update
+import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "conversations")
@@ -118,8 +119,8 @@ interface ChatDao {
     @Query("SELECT * FROM messages WHERE conversationId = :id ORDER BY createdAt")
     suspend fun getMessages(id: String): List<MessageEntity>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun upsert(c: ConversationEntity)
-    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun upsert(m: MessageEntity)
+    @Upsert suspend fun upsert(c: ConversationEntity)
+    @Upsert suspend fun upsert(m: MessageEntity)
     @Update suspend fun update(m: MessageEntity)
 
     @Query("UPDATE messages SET content = :content WHERE id = :id")
@@ -138,7 +139,7 @@ interface ChatDao {
 interface ProviderDao {
     @Query("SELECT * FROM providers ORDER BY createdAt") fun providers(): Flow<List<ProviderEntity>>
     @Query("SELECT * FROM providers WHERE id = :id") suspend fun get(id: String): ProviderEntity?
-    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun upsert(p: ProviderEntity)
+    @Upsert suspend fun upsert(p: ProviderEntity)
     @Query("DELETE FROM providers WHERE id = :id") suspend fun delete(id: String)
 }
 
@@ -146,7 +147,7 @@ interface ProviderDao {
 interface UsageDao {
     @Query("SELECT * FROM usage ORDER BY day DESC") fun all(): Flow<List<UsageEntity>>
     @Query("SELECT * FROM usage WHERE day = :day AND providerId = :provider") suspend fun get(day: String, provider: String): UsageEntity?
-    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun upsert(u: UsageEntity)
+    @Upsert suspend fun upsert(u: UsageEntity)
     @Query("SELECT * FROM benchmarks ORDER BY at DESC LIMIT 50") fun benchmarks(): Flow<List<BenchmarkEntity>>
     @Insert suspend fun insert(b: BenchmarkEntity)
 }

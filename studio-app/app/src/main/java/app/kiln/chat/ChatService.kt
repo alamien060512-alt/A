@@ -21,10 +21,13 @@ import app.kiln.llama.SamplingParams
 import app.kiln.models.ModelRepository
 import app.kiln.providers.ProviderRepository
 import app.kiln.providers.RemoteEvent
+import app.kiln.providers.OpenAiCompatibleClient
 import app.kiln.providers.RemoteSampling
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -69,9 +72,18 @@ class ChatService(
         return id
     }
 
-    fun send(conversationId: String, text: String) = launchTurn(conversationId) { conv, tree ->
+    /** Images (JPEG) attached to user messages, stored beside the database as files/attachments/<message id>/n.jpg. */
+    val attachmentsDir = java.io.File(context.filesDir, "attachments")
+    fun images(messageId: String): List<java.io.File> =
+        java.io.File(attachmentsDir, messageId).listFiles { f -> f.name.endsWith(".jpg") }.orEmpty().sortedBy { it.name }
+
+    fun send(conversationId: String, text: String, images: List<ByteArray> = emptyList()) = launchTurn(conversationId) { conv, tree ->
         val parent = tree.thread(conv.activeLeafId).lastOrNull()
         val user = MessageEntity(UUID.randomUUID().toString(), conversationId, parent?.id, Role.User.wire, text.trim(), System.currentTimeMillis())
+        if (images.isNotEmpty()) withContext(Dispatchers.IO) {
+            val d = java.io.File(attachmentsDir, user.id).apply { mkdirs() }
+            images.forEachIndexed { i, b -> java.io.File(d, "$i.jpg").writeBytes(b) }
+        }
         dao.upsert(user)
         val title = if (conv.title == "New chat") text.trim().lineSequence().first().take(48) else conv.title
         dao.upsert(conv.copy(title = title, activeLeafId = user.id, updatedAt = user.createdAt))
@@ -82,6 +94,7 @@ class ChatService(
     fun editAndResend(conversationId: String, messageId: String, newText: String) = launchTurn(conversationId) { conv, tree ->
         val old = tree.get(messageId) ?: throw ChatException("Message not found.")
         val user = MessageEntity(UUID.randomUUID().toString(), conversationId, old.parentId, Role.User.wire, newText.trim(), System.currentTimeMillis())
+        withContext(Dispatchers.IO) { images(old.id).forEach { it.copyTo(java.io.File(java.io.File(attachmentsDir, user.id), it.name), true) } }
         dao.upsert(user)
         dao.upsert(conv.copy(activeLeafId = user.id, updatedAt = user.createdAt))
         user.id
@@ -125,6 +138,7 @@ class ChatService(
                 add(PromptMessage(if (it.role == Role.User.wire) Role.User else Role.Assistant, it.content))
             }
         }
+        val media = withContext(Dispatchers.IO) { images(parentUserId).map { it.readBytes() } }
         val replyId = UUID.randomUUID().toString()
         val started = System.currentTimeMillis()
         val ref = conv.modelRef
@@ -169,6 +183,10 @@ class ChatService(
                 base = base.copy(modelLabel = "${model.name} · ${loaded.backend.substringBefore(" — ").substringBefore(" (")}")
                 val maxTokens = s[Settings.maxTokens].toInt()
                 val budget = loaded.context - maxTokens.coerceAtMost(loaded.context / 2)
+                if (media.isNotEmpty()) {
+                    _live.value = LiveReply(conversationId, replyId, "", location, "Loading image encoder…")
+                    inference.ensureProjector(model, models.projectorFor(model), image = true, audio = false)
+                }
                 val fit = ContextWindow.fit(prompt, budget) { inferenceCount(it) }
                 if (!fit.fits) throw ChatException("This message is too long for the model's ${loaded.context}-token context. Raise the context length in Settings › Models or shorten it.")
                 val sampling = SamplingParams(
@@ -178,7 +196,9 @@ class ChatService(
                     stopSequences = s[Settings.stopSequences].split(',').map { it.trim() }.filter { it.isNotEmpty() },
                 )
                 progress(if (fit.droppedTurns > 0) "Reading prompt (${fit.droppedTurns} oldest messages left out to fit)…" else "Reading prompt…")
-                inference.engine.generate(fit.messages, sampling).collect { ev ->
+                if (media.isNotEmpty() && fit.messages.lastOrNull()?.role != Role.User) throw ChatException("The message with the images did not fit in the context.")
+                (if (media.isEmpty()) inference.engine.generate(fit.messages, sampling)
+                 else inference.engine.generateWithMedia(fit.messages, media, sampling)).collect { ev ->
                     when (ev) {
                         is GenerationEvent.Text -> { text.append(ev.text); progress("Generating on device (${loaded.backend.substringBefore(" — ")})") }
                         is GenerationEvent.Finished -> {
@@ -207,7 +227,7 @@ class ChatService(
                     temperature = s[Settings.temperature] / 100f, topP = s[Settings.topP] / 100f, maxTokens = s[Settings.maxTokens].toInt(),
                     seed = s[Settings.seed].takeIf { it >= 0 },
                     stop = s[Settings.stopSequences].split(',').map { it.trim() }.filter { it.isNotEmpty() },
-                )).collect { ev ->
+                ), media.map { OpenAiCompatibleClient.Attachment("image/jpeg", it) }).collect { ev ->
                     when (ev) {
                         is RemoteEvent.Text -> { text.append(ev.text); progress("Streaming from ${provider.name} (${location.label})") }
                         is RemoteEvent.Done -> done = ev

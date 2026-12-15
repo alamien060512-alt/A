@@ -3,6 +3,7 @@ package app.kiln.ui.screens
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -14,6 +15,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -79,7 +82,7 @@ fun Transfers(app: KilnApp) {
 @Composable
 fun ModelLibraryScreen(app: KilnApp) {
     val s = LocalSpacing.current
-    val installed by app.models.installed.collectAsState()
+    val installed by app.models.all.collectAsState()
     val transfers by app.models.transfers.collectAsState()
     var confirm by remember { mutableStateOf<CatalogModel?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -130,6 +133,8 @@ fun ModelManagerScreen(app: KilnApp) {
     val s = LocalSpacing.current
     val scope = rememberCoroutineScope()
     val installed by app.models.installed.collectAsState()
+    val allFiles by app.models.all.collectAsState()
+    val projectors = allFiles.filter { it.isProjector }
     val engine by app.engine.state.collectAsState()
     val settings by app.settings.collectAsState()
     val hw by app.hardware.collectAsState()
@@ -170,6 +175,14 @@ fun ModelManagerScreen(app: KilnApp) {
         }
         Transfers(app)
         if (installed.isEmpty()) EmptyNote("No models installed. Use Model Library to download or import one.")
+        if (projectors.isNotEmpty()) Panel("Projectors (image/audio input)") {
+            projectors.forEach { pj ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) { Text(pj.name, style = MaterialTheme.typography.bodyLarge); Text("${pj.file.name} · ${gb(pj.bytes)}", style = MaterialTheme.typography.bodySmall) }
+                    TextButton({ deleting = pj }) { Text("Delete") }
+                }
+            }
+        }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(s.md), verticalArrangement = Arrangement.spacedBy(s.md)) {
             installed.forEach { m ->
                 val info = m.info
@@ -190,6 +203,19 @@ fun ModelManagerScreen(app: KilnApp) {
                         val ram = hw?.ramTotal
                         ModelCompatibility.check(info, m.bytes, params.contextLength, ram?.let { (it * 0.75).toLong() }).forEach {
                             Text(it.message, style = MaterialTheme.typography.bodySmall, color = if (it.blocking) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    // Image/audio input: a projector (mmproj) file paired with this model.
+                    val proj = remember(m, allFiles) { app.models.projectorFor(m) }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Image/audio input", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                        var open by remember { mutableStateOf(false) }
+                        Box {
+                            TextButton({ open = true }, enabled = projectors.isNotEmpty()) { Text(proj?.name ?: if (projectors.isEmpty()) "no projector installed" else "none") }
+                            DropdownMenu(open, { open = false }) {
+                                DropdownMenuItem(text = { Text("None (text only)") }, onClick = { open = false; app.models.pairProjector(m, null) })
+                                projectors.forEach { pj -> DropdownMenuItem(text = { Text(pj.name) }, onClick = { open = false; app.models.pairProjector(m, pj) }) }
+                            }
                         }
                     }
                     benches.firstOrNull { it.modelFile == m.file.name }?.let {

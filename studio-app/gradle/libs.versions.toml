@@ -36,6 +36,8 @@ room-compiler = { module = "androidx.room:room-compiler", version.ref = "room" }
 orgjson = { module = "org.json:json", version = "20240303" }
 # JGit 5.13 is the last line that targets Java 8 APIs available on Android 10+.
 jgit = { module = "org.eclipse.jgit:org.eclipse.jgit", version = "5.13.3.202401111512-r" }
+# PDF text extraction (Apache PDFBox port for Android, Apache-2.0).
+pdfbox = { module = "com.tom-roush:pdfbox-android", version = "2.0.27.0" }
 documentfile = { module = "androidx.documentfile:documentfile", version = "1.0.1" }
 kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
 

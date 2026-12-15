@@ -17,6 +17,8 @@
 
 #include "ggml-backend.h"
 #include "llama.h"
+#include "mtmd.h"
+#include "mtmd-helper.h"
 
 #define TAG "kiln-llama"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, TAG, __VA_ARGS__)
@@ -40,6 +42,7 @@ struct Session {
     std::vector<llama_token> cached;  // tokens currently held in KV sequence 0
     int n_ctx = 0;
     int n_batch = 0;
+    mtmd_context * mtmd = nullptr;    // vision/audio projector, when loaded
 };
 
 // Status codes shared with Kotlin (LlamaNative.Status).
@@ -251,6 +254,7 @@ JNIEXPORT void JNICALL
 Java_app_kiln_llama_LlamaNative_nativeUnload(JNIEnv *, jobject, jlong h) {
     Session * s = S(h);
     if (!s) return;
+    if (s->mtmd) mtmd_free(s->mtmd);
     if (s->batch) llama_batch_ext_free(s->batch);
     if (s->ctx) llama_free(s->ctx);
     if (s->model) llama_model_free(s->model);
@@ -318,6 +322,64 @@ Java_app_kiln_llama_LlamaNative_nativeRequestStop(JNIEnv *, jobject, jlong) {
 // already in the KV cache. Each token's UTF-8 bytes go to sink.onBytes();
 // returning false from it stops generation.
 // stats: [promptTokensEvaluated, promptMicros, generatedTokens, genMicros, cachedPrefix]
+
+// Samples and decodes up to maxTokens tokens after the prompt, streaming each piece to the sink.
+// pos is the position of the next token. When track is true, s->cached follows the KV contents
+// (text prompts); for media prompts positions are not token counts, so the cache is reset later.
+static int sample_loop(JNIEnv * env, Session * s, float temp, float topP, int topK, float minP,
+                       float repeatPenalty, int repeatLastN, int seed, int maxTokens, jobject sink,
+                       llama_pos pos, bool track, int & generated) {
+    llama_memory_t mem = llama_get_memory(s->ctx);
+    jclass sinkCls = env->GetObjectClass(sink);
+    jmethodID onBytes = env->GetMethodID(sinkCls, "onBytes", "([B)Z");
+    llama_sampler * smpl = llama_sampler_chain_init(llama_sampler_chain_default_params());
+    if (repeatPenalty != 1.0f && repeatLastN != 0)
+        llama_sampler_chain_add(smpl, llama_sampler_init_penalties(llama_vocab_n_tokens(s->vocab), repeatLastN, repeatPenalty, 0.0f, 0.0f));
+    if (temp <= 0.0f) {
+        llama_sampler_chain_add(smpl, llama_sampler_init_greedy());
+    } else {
+        if (topK > 0) llama_sampler_chain_add(smpl, llama_sampler_init_top_k(topK));
+        if (topP < 1.0f) llama_sampler_chain_add(smpl, llama_sampler_init_top_p(topP, 1));
+        if (minP > 0.0f) llama_sampler_chain_add(smpl, llama_sampler_init_min_p(minP, 1));
+        llama_sampler_chain_add(smpl, llama_sampler_init_temp(temp));
+        llama_sampler_chain_add(smpl, llama_sampler_init_dist(seed < 0 ? LLAMA_DEFAULT_SEED : static_cast<uint32_t>(seed)));
+    }
+
+    int status = ST_MAX_TOKENS;
+    while (generated < maxTokens) {
+        if (g_abort.load()) { status = ST_STOPPED; break; }
+        llama_token t = llama_sampler_sample(smpl, s->ctx, -1);
+        if (llama_vocab_is_eog(s->vocab, t)) { status = ST_OK; break; }
+        ++generated;
+
+        std::string pc = piece(s->vocab, t);
+        jbyteArray arr = to_bytes(env, pc);
+        jboolean more = env->CallBooleanMethod(sink, onBytes, arr);
+        env->DeleteLocalRef(arr);
+        if (env->ExceptionCheck()) { status = ST_ERR_DECODE; break; }
+
+        if (static_cast<int>(pos) + 1 >= s->n_ctx) { status = ST_CONTEXT_FULL; break; }
+        std::vector<llama_token> one{t};
+        int r = eval_tokens(s, one, 0, pos);
+        if (r != ST_OK) {
+            status = r;
+            if (r < 0 || !track) { llama_memory_clear(mem, true); s->cached.clear(); }
+            else {
+                // An aborted decode can roll back KV entries; keep our record in step.
+                llama_pos maxp = llama_memory_seq_pos_max(mem, 0);
+                s->cached.resize(std::min(s->cached.size(), static_cast<size_t>(maxp + 1)));
+            }
+            break;
+        }
+        if (track) s->cached.push_back(t);
+        ++pos;
+        if (!more) { status = ST_STOPPED; break; }
+    }
+    llama_sampler_free(smpl);
+
+    return status;
+}
+
 JNIEXPORT jint JNICALL
 Java_app_kiln_llama_LlamaNative_nativeGenerate(JNIEnv * env, jobject, jlong h, jbyteArray promptBytes,
                                                jfloat temp, jfloat topP, jint topK, jfloat minP,
@@ -345,9 +407,6 @@ Java_app_kiln_llama_LlamaNative_nativeGenerate(JNIEnv * env, jobject, jlong h, j
     }
     s->cached.assign(tokens.begin(), tokens.begin() + static_cast<long>(keep));
 
-    jclass sinkCls = env->GetObjectClass(sink);
-    jmethodID onBytes = env->GetMethodID(sinkCls, "onBytes", "([B)Z");
-
     int64_t t0 = now_us();
     int rc = eval_tokens(s, tokens, keep, static_cast<llama_pos>(keep));
     int64_t t1 = now_us();
@@ -358,53 +417,113 @@ Java_app_kiln_llama_LlamaNative_nativeGenerate(JNIEnv * env, jobject, jlong h, j
     }
     s->cached = tokens;
 
-    llama_sampler * smpl = llama_sampler_chain_init(llama_sampler_chain_default_params());
-    if (repeatPenalty != 1.0f && repeatLastN != 0)
-        llama_sampler_chain_add(smpl, llama_sampler_init_penalties(llama_vocab_n_tokens(s->vocab), repeatLastN, repeatPenalty, 0.0f, 0.0f));
-    if (temp <= 0.0f) {
-        llama_sampler_chain_add(smpl, llama_sampler_init_greedy());
-    } else {
-        if (topK > 0) llama_sampler_chain_add(smpl, llama_sampler_init_top_k(topK));
-        if (topP < 1.0f) llama_sampler_chain_add(smpl, llama_sampler_init_top_p(topP, 1));
-        if (minP > 0.0f) llama_sampler_chain_add(smpl, llama_sampler_init_min_p(minP, 1));
-        llama_sampler_chain_add(smpl, llama_sampler_init_temp(temp));
-        llama_sampler_chain_add(smpl, llama_sampler_init_dist(seed < 0 ? LLAMA_DEFAULT_SEED : static_cast<uint32_t>(seed)));
-    }
-
     int generated = 0;
-    int status = ST_MAX_TOKENS;
-    while (generated < maxTokens) {
-        if (g_abort.load()) { status = ST_STOPPED; break; }
-        llama_token t = llama_sampler_sample(smpl, s->ctx, -1);
-        if (llama_vocab_is_eog(s->vocab, t)) { status = ST_OK; break; }
-        ++generated;
-
-        std::string pc = piece(s->vocab, t);
-        jbyteArray arr = to_bytes(env, pc);
-        jboolean more = env->CallBooleanMethod(sink, onBytes, arr);
-        env->DeleteLocalRef(arr);
-        if (env->ExceptionCheck()) { status = ST_ERR_DECODE; break; }
-
-        if (static_cast<int>(s->cached.size()) + 1 >= s->n_ctx) { status = ST_CONTEXT_FULL; break; }
-        std::vector<llama_token> one{t};
-        int r = eval_tokens(s, one, 0, static_cast<llama_pos>(s->cached.size()));
-        if (r != ST_OK) {
-            status = r;
-            if (r < 0) { llama_memory_clear(mem, true); s->cached.clear(); }
-            else {
-                // An aborted decode can roll back KV entries; keep our record in step.
-                llama_pos maxp = llama_memory_seq_pos_max(mem, 0);
-                s->cached.resize(std::min(s->cached.size(), static_cast<size_t>(maxp + 1)));
-            }
-            break;
-        }
-        s->cached.push_back(t);
-        if (!more) { status = ST_STOPPED; break; }
-    }
+    int status = sample_loop(env, s, temp, topP, topK, minP, repeatPenalty, repeatLastN, seed, maxTokens, sink,
+                             static_cast<llama_pos>(s->cached.size()), true, generated);
     int64_t t2 = now_us();
-    llama_sampler_free(smpl);
 
     jlong stats[5] = {static_cast<jlong>(tokens.size() - keep), t1 - t0, generated, t2 - t1, static_cast<jlong>(keep)};
+    env->SetLongArrayRegion(statsOut, 0, 5, stats);
+    return status;
+}
+
+// ---- Multimodal (vision / audio) through libmtmd ----
+
+JNIEXPORT jstring JNICALL
+Java_app_kiln_llama_LlamaNative_nativeMediaMarker(JNIEnv * env, jobject) {
+    return env->NewStringUTF(mtmd_default_marker());
+}
+
+// Loads a projector (mmproj GGUF) for the loaded model. Returns capability bits: 1 vision, 2 audio; -1 on failure.
+JNIEXPORT jint JNICALL
+Java_app_kiln_llama_LlamaNative_nativeMtmdLoad(JNIEnv * env, jobject, jlong h, jstring path, jint nThreads, jboolean useGpu) {
+    Session * s = S(h);
+    g_last_error.clear();
+    if (s->mtmd) { mtmd_free(s->mtmd); s->mtmd = nullptr; }
+    mtmd_context_params p = mtmd_context_params_default();
+    p.use_gpu = useGpu;
+    p.n_threads = nThreads;
+    p.print_timings = false;
+    p.warmup = false;
+    std::string fp = jstr(env, path);
+    s->mtmd = mtmd_init_from_file(fp.c_str(), s->model, p);
+    if (!s->mtmd) {
+        if (g_last_error.empty()) g_last_error = "the projector file could not be loaded for this model";
+        return -1;
+    }
+    return (mtmd_support_vision(s->mtmd) ? 1 : 0) | (mtmd_support_audio(s->mtmd) ? 2 : 0);
+}
+
+JNIEXPORT void JNICALL
+Java_app_kiln_llama_LlamaNative_nativeMtmdUnload(JNIEnv *, jobject, jlong h) {
+    Session * s = S(h);
+    if (s && s->mtmd) { mtmd_free(s->mtmd); s->mtmd = nullptr; }
+}
+
+// Generates from a formatted prompt containing one media marker per item in media (image or
+// audio file bytes: jpg/png/gif/bmp, wav/mp3/flac). stats as in nativeGenerate.
+JNIEXPORT jint JNICALL
+Java_app_kiln_llama_LlamaNative_nativeGenerateMedia(JNIEnv * env, jobject, jlong h, jbyteArray promptBytes, jobjectArray media,
+                                                    jfloat temp, jfloat topP, jint topK, jfloat minP,
+                                                    jfloat repeatPenalty, jint repeatLastN, jint seed,
+                                                    jint maxTokens, jobject sink, jlongArray statsOut) {
+    Session * s = S(h);
+    g_abort.store(false);
+    g_last_error.clear();
+    if (!s->mtmd) { g_last_error = "no projector loaded"; return ST_ERR_TOKENIZE; }
+    std::string prompt = from_bytes(env, promptBytes);
+
+    std::vector<mtmd_bitmap *> bitmaps;
+    auto free_all = [&]() { for (auto * b : bitmaps) mtmd_bitmap_free(b); };
+    jsize n = media ? env->GetArrayLength(media) : 0;
+    for (jsize i = 0; i < n; ++i) {
+        auto arr = static_cast<jbyteArray>(env->GetObjectArrayElement(media, i));
+        std::string bytes = from_bytes(env, arr);
+        env->DeleteLocalRef(arr);
+        mtmd_helper_bitmap_wrapper w = mtmd_helper_bitmap_init_from_buf(s->mtmd,
+            reinterpret_cast<const unsigned char *>(bytes.data()), bytes.size(), false, mtmd_helper_init_opt_default());
+        if (!w.bitmap) { free_all(); g_last_error = "media item " + std::to_string(i + 1) + " could not be decoded"; return ST_ERR_TOKENIZE; }
+        bitmaps.push_back(w.bitmap);
+    }
+
+    // The KV cache no longer matches any text prefix.
+    llama_memory_t mem = llama_get_memory(s->ctx);
+    llama_memory_clear(mem, true);
+    s->cached.clear();
+
+    mtmd_input_chunks * chunks = mtmd_input_chunks_init();
+    mtmd_input_text text{prompt.c_str(), prompt.size(), true, true};
+    int32_t tr = mtmd_tokenize(s->mtmd, chunks, &text, const_cast<const mtmd_bitmap **>(bitmaps.data()), bitmaps.size());
+    free_all();
+    if (tr != 0) {
+        mtmd_input_chunks_free(chunks);
+        g_last_error = tr == 1 ? "the number of media markers does not match the media" : "media preprocessing failed";
+        return ST_ERR_TOKENIZE;
+    }
+    size_t n_tokens = mtmd_helper_get_n_tokens(chunks);
+    if (static_cast<int>(mtmd_helper_get_n_pos(chunks)) + 8 >= s->n_ctx) {
+        mtmd_input_chunks_free(chunks);
+        g_last_error = "the media and prompt need " + std::to_string(n_tokens) + " tokens; the context holds " + std::to_string(s->n_ctx);
+        return ST_ERR_PROMPT_TOO_LONG;
+    }
+    int64_t t0 = now_us();
+    llama_pos n_past = 0;
+    int32_t er = mtmd_helper_eval_chunks(s->mtmd, s->ctx, chunks, 0, 0, s->n_batch, true, &n_past);
+    mtmd_input_chunks_free(chunks);
+    int64_t t1 = now_us();
+    if (er != 0) {
+        llama_memory_clear(mem, true);
+        if (g_abort.load()) return ST_STOPPED;
+        if (g_last_error.empty()) g_last_error = "evaluating the media failed";
+        return ST_ERR_DECODE;
+    }
+    int generated = 0;
+    int status = sample_loop(env, s, temp, topP, topK, minP, repeatPenalty, repeatLastN, seed, maxTokens, sink, n_past, false, generated);
+    int64_t t2 = now_us();
+    // Leave no stale media in the cache for the next text prompt.
+    llama_memory_clear(mem, true);
+    s->cached.clear();
+    jlong stats[5] = {static_cast<jlong>(n_tokens), t1 - t0, generated, t2 - t1, 0};
     env->SetLongArrayRegion(statsOut, 0, 5, stats);
     return status;
 }

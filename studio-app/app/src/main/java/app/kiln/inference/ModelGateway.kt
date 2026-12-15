@@ -12,6 +12,7 @@ import app.kiln.llama.GenerationEvent
 import app.kiln.llama.SamplingParams
 import app.kiln.models.ModelRepository
 import app.kiln.providers.ProviderRepository
+import app.kiln.providers.OpenAiCompatibleClient
 import app.kiln.providers.RemoteEvent
 import app.kiln.providers.RemoteSampling
 import app.kiln.core.chat.ProviderRules
@@ -48,7 +49,8 @@ class ModelGateway(
     }
 
     /** Streams text from [ref]. The flow ends when the model stops; collecting cancellation stops generation. */
-    fun complete(ref: String?, messages: List<PromptMessage>, maxTokens: Int? = null, temperature: Float? = null): Flow<String> = flow {
+    fun complete(ref: String?, messages: List<PromptMessage>, maxTokens: Int? = null, temperature: Float? = null,
+                 media: List<OpenAiCompatibleClient.Attachment> = emptyList()): Flow<String> = flow {
         val s = settings.value
         val target = resolve(ref)
         val mode = ProcessingMode.of(s[Settings.processingMode])
@@ -62,10 +64,14 @@ class ModelGateway(
             inference.busy = true
             try {
                 val loaded = inference.ensureLoaded(model, availableRam())
+                if (media.isNotEmpty())
+                    inference.ensureProjector(model, models.projectorFor(model), media.any { it.mime.startsWith("image/") }, media.any { !it.mime.startsWith("image/") })
                 val fit = ContextWindow.fit(messages, loaded.context - maxT.coerceAtMost(loaded.context / 2)) { inference.engine.countPromptTokens(it) }
                 if (!fit.fits) throw GatewayException("The input is too long for this model's ${loaded.context}-token context.")
-                inference.engine.generate(fit.messages, SamplingParams(temperature = temp, topP = s[Settings.topP] / 100f, topK = s[Settings.topK],
-                    minP = s[Settings.minP] / 100f, repeatPenalty = s[Settings.repeatPenalty] / 100f, seed = s[Settings.seed], maxTokens = maxT)).collect { ev ->
+                val sampling = SamplingParams(temperature = temp, topP = s[Settings.topP] / 100f, topK = s[Settings.topK],
+                    minP = s[Settings.minP] / 100f, repeatPenalty = s[Settings.repeatPenalty] / 100f, seed = s[Settings.seed], maxTokens = maxT)
+                (if (media.isEmpty()) inference.engine.generate(fit.messages, sampling)
+                 else inference.engine.generateWithMedia(fit.messages, media.map { it.bytes }, sampling)).collect { ev ->
                     when (ev) {
                         is GenerationEvent.Text -> emit(ev.text)
                         is GenerationEvent.Finished -> providers.record("local", ev.stats.promptTokens + ev.stats.cachedTokens, ev.stats.generatedTokens, false)
@@ -81,7 +87,7 @@ class ModelGateway(
             var done: RemoteEvent.Done? = null
             val sb = StringBuilder()
             providers.client.streamChat(p.baseUrl, providers.key(p.id), p.model, messages,
-                RemoteSampling(temperature = temp, topP = s[Settings.topP] / 100f, maxTokens = maxT, seed = s[Settings.seed].takeIf { it >= 0 }, stop = emptyList())).collect { ev ->
+                RemoteSampling(temperature = temp, topP = s[Settings.topP] / 100f, maxTokens = maxT, seed = s[Settings.seed].takeIf { it >= 0 }, stop = emptyList()), media).collect { ev ->
                 when (ev) {
                     is RemoteEvent.Text -> { sb.append(ev.text); emit(ev.text) }
                     is RemoteEvent.Done -> done = ev
@@ -95,10 +101,23 @@ class ModelGateway(
     }
 
     /** Collects a whole reply. */
-    suspend fun ask(ref: String?, messages: List<PromptMessage>, maxTokens: Int? = null, temperature: Float? = null): String {
+    suspend fun ask(ref: String?, messages: List<PromptMessage>, maxTokens: Int? = null, temperature: Float? = null,
+                    media: List<OpenAiCompatibleClient.Attachment> = emptyList()): String {
         val sb = StringBuilder()
-        complete(ref, messages, maxTokens, temperature).collect { sb.append(it) }
+        complete(ref, messages, maxTokens, temperature, media).collect { sb.append(it) }
         return sb.toString()
+    }
+
+    /** Blocks unless the processing mode allows sending to a provider; returns it and its key. */
+    suspend fun remote(ref: String): Pair<app.kiln.data.ProviderEntity, String?> {
+        val target = resolve(ref)
+        if (target.location == ProcessingLocation.Local) throw GatewayException("${target.label} is a local model.")
+        val mode = ProcessingMode.of(settings.value[Settings.processingMode])
+        if (!mode.allows(target.location))
+            throw GatewayException("Blocked: ${target.label} is ${target.location.label}, but Settings › Network allows ${mode.label}. Nothing was sent.")
+        val p = providers.get(ref.removePrefix("provider:")) ?: throw GatewayException("Provider removed.")
+        providers.limitReason(p)?.let { throw GatewayException("${p.name}: $it") }
+        return p to providers.key(p.id)
     }
 
     private fun availableRam(): Long {

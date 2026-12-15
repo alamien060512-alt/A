@@ -52,7 +52,12 @@ class OpenAiCompatibleClient(private val timeoutSeconds: () -> Int) {
         } finally { c.disconnect() }
     }
 
-    fun streamChat(baseUrl: String, apiKey: String?, model: String, messages: List<PromptMessage>, s: RemoteSampling): Flow<RemoteEvent> = flow {
+    /** An image or audio clip attached to the last user message. */
+    data class Attachment(val mime: String, val bytes: ByteArray)
+
+    fun streamChat(baseUrl: String, apiKey: String?, model: String, messages: List<PromptMessage>, s: RemoteSampling,
+                   attachments: List<Attachment> = emptyList()): Flow<RemoteEvent> = flow {
+        val lastUser = messages.indexOfLast { it.role == app.kiln.core.chat.Role.User }
         val body = JSONObject().apply {
             put("model", model)
             put("stream", true)
@@ -62,7 +67,21 @@ class OpenAiCompatibleClient(private val timeoutSeconds: () -> Int) {
             put("max_tokens", s.maxTokens)
             s.seed?.let { put("seed", it) }
             if (s.stop.isNotEmpty()) put("stop", JSONArray(s.stop.take(4)))
-            put("messages", JSONArray().apply { messages.forEach { put(JSONObject().put("role", it.role.wire).put("content", it.content)) } })
+            put("messages", JSONArray().apply {
+                messages.forEachIndexed { i, m ->
+                    if (i == lastUser && attachments.isNotEmpty()) {
+                        // OpenAI-style content parts: images as data URLs, audio as input_audio.
+                        val parts = JSONArray()
+                        attachments.forEach { a ->
+                            val b64 = android.util.Base64.encodeToString(a.bytes, android.util.Base64.NO_WRAP)
+                            if (a.mime.startsWith("image/")) parts.put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", "data:${a.mime};base64,$b64")))
+                            else parts.put(JSONObject().put("type", "input_audio").put("input_audio", JSONObject().put("data", b64).put("format", a.mime.substringAfter('/').replace("mpeg", "mp3").replace("x-wav", "wav"))))
+                        }
+                        parts.put(JSONObject().put("type", "text").put("text", m.content))
+                        put(JSONObject().put("role", m.role.wire).put("content", parts))
+                    } else put(JSONObject().put("role", m.role.wire).put("content", m.content))
+                }
+            })
         }
         val c = open("$baseUrl/chat/completions", apiKey, "POST")
         try {
@@ -99,4 +118,51 @@ class OpenAiCompatibleClient(private val timeoutSeconds: () -> Int) {
             emit(RemoteEvent.Done(prompt, completion, finish))
         } finally { c.disconnect() }
     }.flowOn(Dispatchers.IO)
+
+    private fun fail(c: HttpURLConnection, code: Int): Nothing {
+        val err = c.errorStream?.bufferedReader()?.readText().orEmpty()
+        val msg = runCatching { JSONObject(err).optJSONObject("error")?.optString("message") }.getOrNull()
+        throw ProviderException("HTTP $code${if (!msg.isNullOrBlank()) ": $msg" else if (err.isNotBlank()) ": ${err.take(300)}" else ""}")
+    }
+
+    /** POST /images/generations; returns PNG/JPEG bytes (b64_json). */
+    suspend fun generateImage(baseUrl: String, apiKey: String?, model: String, prompt: String, size: String): ByteArray = withContext(Dispatchers.IO) {
+        val c = open("$baseUrl/images/generations", apiKey, "POST")
+        try {
+            c.doOutput = true
+            c.setRequestProperty("Content-Type", "application/json")
+            c.setRequestProperty("Accept", "application/json")
+            c.outputStream.use { it.write(JSONObject().put("model", model).put("prompt", prompt).put("size", size).put("n", 1).put("response_format", "b64_json").toString().toByteArray()) }
+            val code = c.responseCode
+            if (code !in 200..299) fail(c, code)
+            val d = JSONObject(c.inputStream.bufferedReader().readText()).optJSONArray("data")?.optJSONObject(0) ?: throw ProviderException("No image in the response.")
+            val b64 = d.optString("b64_json")
+            if (b64.isEmpty()) throw ProviderException("The provider returned a URL instead of image data; Kiln does not fetch other hosts.")
+            android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
+        } finally { c.disconnect() }
+    }
+
+    /** POST /audio/transcriptions (multipart), e.g. whisper.cpp server, LocalAI, OpenAI. */
+    suspend fun transcribe(baseUrl: String, apiKey: String?, model: String, fileName: String, mime: String, audio: ByteArray, language: String?): String = withContext(Dispatchers.IO) {
+        val boundary = "kiln" + System.nanoTime()
+        val c = open("$baseUrl/audio/transcriptions", apiKey, "POST")
+        try {
+            c.doOutput = true
+            c.setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
+            c.setRequestProperty("Accept", "application/json")
+            c.outputStream.use { o ->
+                fun field(n: String, v: String) = o.write("--$boundary\r\nContent-Disposition: form-data; name=\"$n\"\r\n\r\n$v\r\n".toByteArray())
+                field("model", model)
+                field("response_format", "json")
+                if (!language.isNullOrBlank()) field("language", language)
+                o.write("--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"${fileName.replace("\"", "")}\"\r\nContent-Type: $mime\r\n\r\n".toByteArray())
+                o.write(audio)
+                o.write("\r\n--$boundary--\r\n".toByteArray())
+            }
+            val code = c.responseCode
+            if (code !in 200..299) fail(c, code)
+            val body = c.inputStream.bufferedReader().readText()
+            runCatching { JSONObject(body).optString("text") }.getOrNull() ?: body
+        } finally { c.disconnect() }
+    }
 }

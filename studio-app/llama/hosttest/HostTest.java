@@ -122,6 +122,33 @@ public class HostTest {
         check(st[2] > 0, "tiny model generates");
         n.nativeUnload(hs);
 
+        // Vision through libmtmd (llama.cpp's own test image of a newspaper).
+        long hv = n.nativeLoad(dir + "/models/smolvlm.gguf", 4096, 4, 512, true, -1, "", 0);
+        check(hv != 0, "load vision model");
+        check(n.nativeMtmdLoad(hv, dir + "/models/does-not-exist.gguf", 4, false) == -1, "missing projector fails cleanly");
+        int caps = n.nativeMtmdLoad(hv, dir + "/models/smolvlm-mmproj.gguf", 4, false);
+        check(caps == 1, "projector loads with vision capability (caps=" + caps + ")");
+        String marker = n.nativeMediaMarker();
+        byte[][] vroles = {u("user")};
+        byte[][] vcontents = {u(marker + "What is the name of this newspaper?")};
+        byte[] vprompt = n.nativeApplyTemplate(hv, vroles, vcontents, true);
+        check(vprompt != null && new String(vprompt, StandardCharsets.UTF_8).contains(marker), "template keeps the media marker");
+        byte[] img = java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(dir, "models", "test-1.jpeg"));
+        long[] vs = new long[5];
+        StringBuilder ans = new StringBuilder();
+        Utf8StreamDecoder vd = new Utf8StreamDecoder();
+        int vst = n.nativeGenerateMedia(hv, vprompt, new byte[][]{img}, 0f, 1f, 0, 0f, 1f, 0, 42, 40, bytes -> { ans.append(vd.feed(bytes)); return true; }, vs);
+        ans.append(vd.finish());
+        System.out.println("vision answer: " + ans + " (prompt tokens incl. image " + vs[0] + ")");
+        check(vst == 0 || vst == 3, "vision generation finishes (status " + vst + ")");
+        check(vs[0] > 50, "image became many tokens");
+        check(ans.toString().toLowerCase().contains("new york"), "model reads the newspaper name");
+        int badMedia = n.nativeGenerateMedia(hv, vprompt, new byte[][]{u("not an image")}, 0f, 1f, 0, 0f, 1f, 0, 42, 5, bytes -> true, vs);
+        check(badMedia < 0 && n.nativeLastError().contains("decoded"), "undecodable media reports an error");
+        String after = gen(n, hv, "Hello", 5, 0, st, status);
+        check(st[4] == 0, "text generation after media starts from a clean cache");
+        n.nativeUnload(hv);
+
         System.out.println(fails == 0 ? "ALL PASSED" : (fails + " FAILED"));
         System.exit(fails == 0 ? 0 : 1);
     }

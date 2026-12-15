@@ -1,6 +1,9 @@
 package app.kiln.core.model
 
-enum class ModelUse { Coding, General, Reasoning }
+enum class ModelUse { Coding, General, Reasoning, Vision, Audio, Projector }
+
+/** What a model can take as input once its projector (if any) is installed. */
+enum class MediaInput { Image, Audio }
 
 /**
  * Downloadable models, checked against Hugging Face on 2026-12-14: file
@@ -20,7 +23,12 @@ data class CatalogModel(
     val license: String,
     val use: ModelUse,
     val note: String = "",
+    /** For a projector (mmproj) file: the id of the model it belongs to. */
+    val projectorFor: String? = null,
+    /** Inputs this model accepts with its projector. */
+    val media: Set<MediaInput> = emptySet(),
 ) {
+    val isProjector get() = projectorFor != null
     val url: String get() = "https://huggingface.co/$repo/resolve/main/$file"
 }
 
@@ -52,7 +60,29 @@ object ModelCatalog {
             "Q4_K_M", "Gemma Terms of Use", ModelUse.General),
         CatalogModel("gemma3-4b", "Gemma", "Gemma 3 4B IT", "ggml-org/gemma-3-4b-it-GGUF",
             "gemma-3-4b-it-Q4_K_M.gguf", 2_489_757_856, "882e8d2db44dc554fb0ea5077cb7e4bc49e7342a1f0da57901c0802ea21a0863",
-            "Q4_K_M", "Gemma Terms of Use", ModelUse.General, "Text only in Kiln for now; image input needs its vision projector (phase 8)."),
+            "Q4_K_M", "Gemma Terms of Use", ModelUse.Vision, "Image input after you also download its vision projector.", media = setOf(MediaInput.Image)),
+        CatalogModel("gemma3-4b-mmproj", "Gemma", "Gemma 3 4B vision projector", "ggml-org/gemma-3-4b-it-GGUF",
+            "mmproj-model-f16.gguf", 851_251_104, "8c0fb064b019a6972856aaae2c7e4792858af3ca4561be2dbf649123ba6c40cb",
+            "F16", "Gemma Terms of Use", ModelUse.Projector, "Adds image input to Gemma 3 4B.", projectorFor = "gemma3-4b"),
+        CatalogModel("qwen25-vl-3b", "Qwen", "Qwen2.5 VL 3B Instruct", "ggml-org/Qwen2.5-VL-3B-Instruct-GGUF",
+            "Qwen2.5-VL-3B-Instruct-Q4_K_M.gguf", 1_929_901_056, "d02fe9b69ad8cadbbd228e387667af66612c44bed29ffc8eb1e7caf9ac486c12",
+            "Q4_K_M", "Apache-2.0", ModelUse.Vision, "Reads text in images and screenshots well. Needs its projector.", media = setOf(MediaInput.Image)),
+        CatalogModel("qwen25-vl-3b-mmproj", "Qwen", "Qwen2.5 VL 3B vision projector", "ggml-org/Qwen2.5-VL-3B-Instruct-GGUF",
+            "mmproj-Qwen2.5-VL-3B-Instruct-Q8_0.gguf", 844_757_728, "980c9b2f78c04e6cff93d277ada09e768394f112d75db3b4e9dea8a69f9fb904",
+            "Q8_0", "Apache-2.0", ModelUse.Projector, projectorFor = "qwen25-vl-3b"),
+        CatalogModel("qwen25-omni-3b", "Qwen", "Qwen2.5 Omni 3B", "ggml-org/Qwen2.5-Omni-3B-GGUF",
+            "Qwen2.5-Omni-3B-Q4_K_M.gguf", 2_104_931_648, "4b0bd358c1e9ec55dd3055ef6d71c958c821533d85916a10cfa89c4552a86e29",
+            "Q4_K_M", "Qwen Research (non-commercial)", ModelUse.Audio, "Understands speech and images on device; transcribes recordings. Needs its projector.",
+            media = setOf(MediaInput.Image, MediaInput.Audio)),
+        CatalogModel("qwen25-omni-3b-mmproj", "Qwen", "Qwen2.5 Omni 3B audio+vision projector", "ggml-org/Qwen2.5-Omni-3B-GGUF",
+            "mmproj-Qwen2.5-Omni-3B-Q8_0.gguf", 1_538_031_328, "4e6c816cd33f7298d07cb780c136a396631e50e62f6501660271f8c6e302e565",
+            "Q8_0", "Qwen Research (non-commercial)", ModelUse.Projector, projectorFor = "qwen25-omni-3b"),
+        CatalogModel("smolvlm-256m", "SmolVLM", "SmolVLM 256M Instruct", "ggml-org/SmolVLM-256M-Instruct-GGUF",
+            "SmolVLM-256M-Instruct-Q8_0.gguf", 175_054_528, "2a31195d3769c0b0fd0a4906201666108834848db768af11de1d2cef7cd35e65",
+            "Q8_0", "Apache-2.0", ModelUse.Vision, "Tiny and fast; short image descriptions only.", media = setOf(MediaInput.Image)),
+        CatalogModel("smolvlm-256m-mmproj", "SmolVLM", "SmolVLM 256M vision projector", "ggml-org/SmolVLM-256M-Instruct-GGUF",
+            "mmproj-SmolVLM-256M-Instruct-Q8_0.gguf", 103_769_856, "7e943f7c53f0382a6fc41b6ee0c2def63ba4fded9ab8ed039cc9e2ab905e0edd",
+            "Q8_0", "Apache-2.0", ModelUse.Projector, projectorFor = "smolvlm-256m"),
         CatalogModel("phi4-mini", "Phi", "Phi-4 mini Instruct", "bartowski/microsoft_Phi-4-mini-instruct-GGUF",
             "microsoft_Phi-4-mini-instruct-Q4_K_M.gguf", 2_491_874_688, "01999f17c39cc3074afae5e9c539bc82d45f2dd7faa3917c66cbef76fce8c0c2",
             "Q4_K_M", "MIT", ModelUse.General),

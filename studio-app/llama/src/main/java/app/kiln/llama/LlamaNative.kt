@@ -53,4 +53,13 @@ internal object LlamaNative {
         maxTokens: Int, sink: TokenSink, stats: LongArray,
     ): Int
     external fun nativeBench(handle: Long, pp: Int, tg: Int, out: LongArray): Int
+    external fun nativeMediaMarker(): String
+    external fun nativeMtmdLoad(handle: Long, path: String, nThreads: Int, useGpu: Boolean): Int
+    external fun nativeMtmdUnload(handle: Long)
+    external fun nativeGenerateMedia(
+        handle: Long, prompt: ByteArray, media: Array<ByteArray>,
+        temp: Float, topP: Float, topK: Int, minP: Float,
+        repeatPenalty: Float, repeatLastN: Int, seed: Int,
+        maxTokens: Int, sink: TokenSink, stats: LongArray,
+    ): Int
 }

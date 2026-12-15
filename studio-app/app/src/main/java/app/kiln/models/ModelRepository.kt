@@ -31,6 +31,8 @@ data class InstalledModel(
 ) {
     val name: String get() = catalog?.displayName ?: info?.name ?: file.nameWithoutExtension
     val ref: String get() = "local:${file.name}"
+    /** A vision/audio projector (mmproj, architecture "clip"), not a model you can chat with. */
+    val isProjector: Boolean get() = catalog?.isProjector == true || info?.architecture == "clip" || file.name.startsWith("mmproj")
 }
 
 sealed interface TransferState {
@@ -61,8 +63,26 @@ class ModelRepository(private val context: Context, private val scope: Coroutine
     private val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
     private val headerCache = HashMap<String, Pair<GgufInfo?, String?>>()
 
+    private val _all = MutableStateFlow<List<InstalledModel>>(emptyList())
+    /** Every installed GGUF, projectors included (for storage management). */
+    val all: StateFlow<List<InstalledModel>> = _all.asStateFlow()
     private val _installed = MutableStateFlow<List<InstalledModel>>(emptyList())
+    /** Models that can generate text (projectors excluded). */
     val installed: StateFlow<List<InstalledModel>> = _installed.asStateFlow()
+    private val pairs = context.getSharedPreferences("projectors", Context.MODE_PRIVATE)
+
+    /** The projector for [m]: the one paired by hand, else the catalog's own. */
+    fun projectorFor(m: InstalledModel): InstalledModel? {
+        val projectors = all.value.filter { it.isProjector }
+        pairs.getString(m.file.name, null)?.let { n -> projectors.firstOrNull { it.file.name == n }?.let { return it } }
+        val id = m.catalog?.id ?: return null
+        return projectors.firstOrNull { it.catalog?.projectorFor == id }
+    }
+
+    fun pairProjector(m: InstalledModel, projector: InstalledModel?) {
+        pairs.edit().apply { if (projector == null) remove(m.file.name) else putString(m.file.name, projector.file.name) }.apply()
+        _all.value = _all.value.toList() // nudge observers
+    }
 
     private val _transfers = MutableStateFlow<Map<String, TransferState>>(emptyMap())
     val transfers: StateFlow<Map<String, TransferState>> = _transfers.asStateFlow()
@@ -82,7 +102,7 @@ class ModelRepository(private val context: Context, private val scope: Coroutine
 
     suspend fun refresh() = withContext(Dispatchers.IO) {
         val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".gguf") }.orEmpty().sortedBy { it.name.lowercase() }
-        _installed.value = files.map { f ->
+        _all.value = files.map { f ->
             val key = "${f.name}:${f.length()}:${f.lastModified()}"
             val (info, err) = headerCache.getOrPut(key) {
                 runCatching { FileInputStream(f).use { GgufReader.read(it) } }
@@ -90,9 +110,10 @@ class ModelRepository(private val context: Context, private val scope: Coroutine
             }
             InstalledModel(f, f.length(), info, err, ModelCatalog.models.firstOrNull { it.file == f.name })
         }
+        _installed.value = _all.value.filterNot { it.isProjector }
     }
 
-    fun usedBytes() = installed.value.sumOf { it.bytes }
+    fun usedBytes() = all.value.sumOf { it.bytes }
 
     private fun checkSpace(bytes: Long) {
         val quota = quotaBytes()

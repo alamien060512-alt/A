@@ -14,4 +14,9 @@ public class LlamaNative {
     public native int nativeGenerate(long h, byte[] prompt, float temp, float topP, int topK, float minP,
         float repeatPenalty, int repeatLastN, int seed, int maxTokens, TokenSink sink, long[] stats);
     public native int nativeBench(long h, int pp, int tg, long[] out);
+    public native String nativeMediaMarker();
+    public native int nativeMtmdLoad(long h, String path, int nThreads, boolean useGpu);
+    public native void nativeMtmdUnload(long h);
+    public native int nativeGenerateMedia(long h, byte[] prompt, byte[][] media, float temp, float topP, int topK, float minP,
+        float repeatPenalty, int repeatLastN, int seed, int maxTokens, TokenSink sink, long[] stats);
 }
