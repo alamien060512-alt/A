@@ -55,6 +55,7 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.ui.graphics.Color
 import app.kiln.core.AppBrand
+import app.kiln.core.text.ImageIntent
 import app.kiln.core.docs.DocText
 import app.kiln.chat.MessageExport
 import app.kiln.media.Attached
@@ -131,6 +132,7 @@ import app.kiln.data.MessageEntity
 import app.kiln.ui.components.MarkdownText
 import app.kiln.ui.theme.LocalSpacing
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -368,18 +370,48 @@ private fun Conversation(app: KilnApp, id: String, onOpenModels: () -> Unit, sho
     val dictate = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         r.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let { input = (input + " " + it).trim() }
     }
-    fun send() {
+    var offerMaker by remember(id) { mutableStateOf(false) }
+    /** [forceKind] is "image" or "draw" when the user already chose in the dialog. */
+    fun send(forceKind: String? = null) {
         val text = input.ifBlank { when { pendingDocs.isNotEmpty() -> "Summarize this."; allPending > 0 -> "Describe this."; else -> "" } }
         if (text.isBlank() && allPending == 0) return
+        // A picture request is recognised even without the Create picture button, like ChatGPT does.
+        val picture = forceKind != null || createMode || (allPending == 0 && pendingDocs.isEmpty() && ImageIntent.detect(text))
+        var kind = forceKind
+        if (picture && kind == null) {
+            when {
+                imageMaker != null -> kind = "image"
+                mode.allows(ProcessingLocation.Cloud) -> { app.media.imageProviderRef = MediaService.Pollinations; kind = "image" }
+                keepDrawing -> kind = "draw"
+                else -> { offerMaker = true; return }   // keep the text; ask first
+            }
+        }
         val imgs = pending + (pendingVideo?.second ?: emptyList())
         val docs = pendingDocs; val video = pendingVideo?.first
-        val kind = if (createMode) (if (imageMaker != null) "image" else "draw") else null
         input = ""; pending = emptyList(); pendingDocs = emptyList(); pendingVideo = null; attachNote = null; createMode = false
         scope.launch {
             if (c.modelRef == null && targets.isNotEmpty()) app.db.chat().upsert(c.copy(modelRef = targets.first().ref))
             app.chat.send(id, text, imgs, docs, video, kind)
         }
     }
+
+    if (offerMaker) AlertDialog(onDismissRequest = { offerMaker = false }, title = { Text("Make a real picture?") }, text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("The model on this tablet can only draw simple shapes. For real pictures, like a tiger or a landscape, Kiln can use a free online image maker.")
+            Text("Only your picture description is sent, to image.pollinations.ai. Your chats and files are not. This turns on Cloud in Settings › Network.", style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }, confirmButton = {
+        TextButton({
+            offerMaker = false
+            scope.launch {
+                app.settingsRepo.set(Settings.processingMode, "hybrid")
+                app.media.imageProviderRef = MediaService.Pollinations
+                withContext(Dispatchers.Default) { app.settings.first { it[Settings.processingMode] == "hybrid" } }
+                send("image")
+            }
+        }) { Text("Allow and use it") }
+    }, dismissButton = { TextButton({ offerMaker = false; keepDrawing = true; send("draw") }) { Text("Draw a simple picture") } })
 
     Column(Modifier.fillMaxSize().imePadding()) {
         // Header: title (wide screens), model picker with its processing location, actions.
@@ -525,7 +557,7 @@ private fun Conversation(app: KilnApp, id: String, onOpenModels: () -> Unit, sho
                                     .putExtra(android.speech.RecognizerIntent.EXTRA_PREFER_OFFLINE, true)) }.onFailure { attachNote = "No speech recogniser is installed." }
                             }, enabled = !busy) { Icon(Icons.Outlined.Mic, "Speak") }
                             if (busy) FilledIconButton(onClick = { app.chat.stop() }) { Icon(Icons.Outlined.Stop, "Stop") }
-                            else FilledIconButton(enabled = input.isNotBlank() || allPending > 0 || pendingDocs.isNotEmpty(), onClick = ::send) { Icon(Icons.AutoMirrored.Outlined.Send, "Send") }
+                            else FilledIconButton(enabled = input.isNotBlank() || allPending > 0 || pendingDocs.isNotEmpty(), onClick = { send() }) { Icon(Icons.AutoMirrored.Outlined.Send, "Send") }
                         }
                     }
                 }
@@ -751,7 +783,7 @@ private fun visionNote(app: KilnApp, t: Target?): String? = when {
     t == null -> null
     t.location != ProcessingLocation.Local -> "Images are sent to ${t.label} with the message. The provider's model must accept images."
     else -> app.models.find(t.ref)?.let { m ->
-        if (app.models.projectorFor(m) == null) "${m.name} cannot see images: pair a projector in Model Manager or pick a vision model." else null
+        if (app.models.projectorFor(m) == null) "${m.name} can't look at pictures. Download a vision model in Get models (for example Qwen2.5-VL 3B) and pick it at the top." else null
     }
 }
 
