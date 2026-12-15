@@ -78,6 +78,8 @@ dependencies {
     implementation(project(":core"))
     implementation(project(":llama"))
     implementation(libs.androidx.core.ktx)
+    implementation(libs.jgit)
+    implementation(libs.documentfile)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)

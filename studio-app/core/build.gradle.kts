@@ -70,6 +70,9 @@ sourceSets["main"].kotlin.srcDir(generateRuntimeInfo)
 
 dependencies {
     implementation(libs.kotlinx.coroutines.core)
+    // Android ships org.json; the JVM tests need the jar.
+    compileOnly(libs.orgjson)
+    testImplementation(libs.orgjson)
     testImplementation(libs.kotlin.test)
     testImplementation(libs.junit)
 }

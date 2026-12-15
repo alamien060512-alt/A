@@ -203,6 +203,30 @@ object Settings {
 
     // --- Privacy ---
 
+    // --- Agent ---
+    val agentPermission = ChoiceSetting(
+        "agent.permission", "Permission mode",
+        "What the coding agent may do without asking. Commands and network calls always ask unless trusted below.",
+        SettingsSection.Agent,
+        listOf(ChoiceOption("ask", "Ask for everything"), ChoiceOption("read", "Read freely"), ChoiceOption("edit", "Read and edit freely")),
+        default = "read",
+    )
+    val agentTrustCommands = ToggleSetting(
+        "agent.trust_commands", "Run commands without asking",
+        "Only applies in \"Read and edit freely\" mode. Commands run inside the project folder with the app's own permissions.",
+        SettingsSection.Agent, default = false,
+    )
+    val agentMaxSteps = IntRangeSetting(
+        "agent.max_steps", "Step limit", "Most tool calls in one task before the agent stops and asks you to continue.",
+        SettingsSection.Agent, range = 3..100, default = 25,
+    )
+    val agentModel = TextSetting(
+        "agent.model", "Agent model", "Model the agent uses: \"local:<file>\" or \"provider:<id>\". Empty uses the first installed model.",
+        SettingsSection.Agent, default = "", maxLength = 300,
+    )
+    val gitName = TextSetting("git.name", "Git author name", "Name recorded in commits you make in Kiln.", SettingsSection.Agent, default = "Kiln user", maxLength = 100)
+    val gitEmail = TextSetting("git.email", "Git author email", "Email recorded in commits you make in Kiln.", SettingsSection.Agent, default = "kiln@localhost", maxLength = 200)
+
     val keepHistory = ToggleSetting(
         "privacy.keepHistory", "Save chat history",
         "When off, all chats are deleted each time Kiln starts. Providers and settings are kept.",
@@ -214,6 +238,7 @@ object Settings {
         contextLength, storageQuotaGb, temperature, topP, topK, minP, repeatPenalty, maxTokens, seed, stopSequences, systemPrompt,
         computeDevice, gpuLayers, profile, threads, batchSize, useMmap, flashAttention, idleUnloadMinutes, pauseWhenHot,
         processingMode, requestTimeoutSeconds, keepHistory,
+        agentPermission, agentTrustCommands, agentMaxSteps, agentModel, gitName, gitEmail,
     )
 
     init {

@@ -71,6 +71,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.kiln.ui.screens.HomeScreen
+import app.kiln.ui.workspace.AgentScreen
+import app.kiln.ui.workspace.EditorScreen
+import app.kiln.ui.workspace.GitScreen
+import app.kiln.ui.workspace.ProjectsScreen
+import app.kiln.ui.workspace.TerminalScreen
 import app.kiln.ui.screens.PlannedScreen
 import app.kiln.ui.screens.SettingsScreen
 import app.kiln.ui.theme.LocalReduceMotion
@@ -127,6 +132,11 @@ fun AppShell(app: KilnApp, settings: SettingsSnapshot) {
             Destination.ModelManager -> ModelManagerScreen(app)
             Destination.Usage -> PerformanceScreen(app)
             Destination.Settings -> SettingsScreen(app)
+            Destination.Projects -> ProjectsScreen(app, navigate)
+            Destination.Editor -> EditorScreen(app, navigate)
+            Destination.Terminal -> TerminalScreen(app, navigate)
+            Destination.Git -> GitScreen(app, navigate)
+            Destination.Agent -> AgentScreen(app, navigate)
             else -> PlannedScreen(current)
         }
     }

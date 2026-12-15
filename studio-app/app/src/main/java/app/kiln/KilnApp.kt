@@ -43,6 +43,24 @@ class KilnApp : Application() {
     lateinit var inference: InferenceController; private set
     lateinit var providers: ProviderRepository; private set
     lateinit var chat: ChatService; private set
+    lateinit var secrets: SecretStore; private set
+    lateinit var projects: app.kiln.workspace.ProjectRepository; private set
+    lateinit var git: app.kiln.git.GitService; private set
+    lateinit var gateway: app.kiln.inference.ModelGateway; private set
+    lateinit var agent: app.kiln.agent.AgentService; private set
+    /** Extra agent tools (MCP servers); filled in by the MCP feature. */
+    val toolProviders = java.util.concurrent.CopyOnWriteArrayList<app.kiln.agent.ToolProvider>()
+    private val shells = HashMap<String, app.kiln.terminal.ShellSession>()
+
+    /** Environment for project shells: a private HOME and TMP inside Kiln's storage. */
+    fun shellEnv(p: app.kiln.workspace.Project): Map<String, String> {
+        val home = java.io.File(filesDir, "home").apply { mkdirs() }
+        val tmp = java.io.File(cacheDir, "tmp").apply { mkdirs() }
+        return mapOf("HOME" to home.path, "TMPDIR" to tmp.path, "PROJECT" to p.dir.path, "TERM" to "dumb")
+    }
+
+    fun shell(p: app.kiln.workspace.Project): app.kiln.terminal.ShellSession =
+        synchronized(shells) { shells.getOrPut(p.name) { app.kiln.terminal.ShellSession(p.dir, scope, shellEnv(p)) } }
 
     private val _hardware = MutableStateFlow<HardwareReport?>(null)
     val hardware: StateFlow<HardwareReport?> = _hardware.asStateFlow()
@@ -59,17 +77,23 @@ class KilnApp : Application() {
         engine = LlamaEngine(this)
         models = ModelRepository(this, scope) { settings.value[Settings.storageQuotaGb].toLong() * 1_000_000_000L }
         inference = InferenceController(this, engine, settings, hardware, scope)
-        providers = ProviderRepository(db, SecretStore(this), OpenAiCompatibleClient { settings.value[Settings.requestTimeoutSeconds].toInt() })
+        secrets = SecretStore(this)
+        providers = ProviderRepository(db, secrets, OpenAiCompatibleClient { settings.value[Settings.requestTimeoutSeconds].toInt() })
         chat = ChatService(this, db, settings, inference, models, providers, scope)
+        projects = app.kiln.workspace.ProjectRepository(this)
+        git = app.kiln.git.GitService(secrets)
+        gateway = app.kiln.inference.ModelGateway(this, settings, inference, models, providers)
+        agent = app.kiln.agent.AgentService(gateway, git, settings, scope, ::shellEnv) { toolProviders.toList() }
         refreshHardware()
         WorkService.follow(this, scope, currentWork)
     }
 
     /** What long-running work is in progress, as notification text; null when idle. */
     val currentWork: StateFlow<String?> by lazy {
-        combine(chat.live, engine.state, models.transfers) { live, engine, transfers ->
+        combine(chat.live, engine.state, models.transfers, agent.run) { live, engine, transfers, agentRun ->
             when {
                 live != null -> if (live.phase.startsWith("Loading")) live.phase else "Writing a reply…"
+                agentRun?.status == app.kiln.agent.RunStatus.Thinking -> "Coding agent is working…"
                 engine is EngineState.Loading -> "Loading model…"
                 transfers.values.any { it is TransferState.Verifying } -> "Verifying a download…"
                 transfers.values.any { it is TransferState.Importing } -> "Importing a model…"
@@ -80,6 +104,7 @@ class KilnApp : Application() {
 
     fun stopAllWork() {
         chat.stop()
+        agent.stop()
         engine.stop()
     }
 
