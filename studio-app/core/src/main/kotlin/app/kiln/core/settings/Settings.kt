@@ -112,7 +112,10 @@ object Settings {
     val systemPrompt = TextSetting(
         "models.systemPrompt", "Default system prompt",
         "Instructions sent at the start of every new chat. Each chat can override it.",
-        SettingsSection.Models, default = "You are Kiln, a helpful assistant running on the user's own device. Be concise and accurate.",
+        SettingsSection.Models, default = "You are Kiln, a helpful assistant running on the user's own device. Be concise and accurate. " +
+            "When the user wants code files, a project or a .zip, write every file in full in its own fenced code block, " +
+            "with the file name in bold on the line before it (for example **index.html**). Kiln turns those blocks into files " +
+            "and a .zip for the user, so never say you cannot create files.",
         maxLength = 4000, multiline = true,
     )
 

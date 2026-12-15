@@ -35,6 +35,7 @@ import androidx.compose.material.icons.outlined.ChevronLeft
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.FolderZip
 import androidx.compose.material.icons.outlined.FileUpload
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.PushPin
@@ -42,6 +43,9 @@ import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledIconButton
@@ -75,6 +79,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.kiln.KilnApp
 import app.kiln.chat.ChatExport
+import app.kiln.core.text.CodeFile
+import app.kiln.core.text.CodeFiles
 import app.kiln.media.MediaCodecs
 import app.kiln.core.chat.MessageTree
 import app.kiln.core.chat.ProcessingLocation
@@ -250,6 +256,8 @@ private fun Conversation(app: KilnApp, id: String, onOpenModels: () -> Unit, onB
 
     var input by rememberSaveable(id) { mutableStateOf("") }
     var editing by remember { mutableStateOf<MessageEntity?>(null) }
+    var saveFiles by remember(id) { mutableStateOf<List<CodeFile>?>(null) }
+    var attachNoteGlobal by remember(id) { mutableStateOf<String?>(null) }
     var showSystem by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     // Follow new text only while the user is already at the bottom; never fight their scrolling.
@@ -299,6 +307,11 @@ private fun Conversation(app: KilnApp, id: String, onOpenModels: () -> Unit, onB
                     DropdownMenuItem({ Text("System prompt…") }, { more = false; showSystem = true })
                     DropdownMenuItem({ Text("Export as Markdown") }, { more = false; exportLauncher.launch("${c.title.take(40)}.md") })
                     DropdownMenuItem({ Text("Export as JSON (all branches)") }, { more = false; exportLauncher.launch("${c.title.take(40)}.json") })
+                    DropdownMenuItem({ Text("Save all code as files / .zip") }, {
+                        more = false
+                        saveFiles = CodeFiles.merge(thread.filter { it.role == "assistant" }.map { it.content }).ifEmpty { null }
+                        if (saveFiles == null) attachNoteGlobal = "No code blocks in this chat yet."
+                    })
                 }
             }
         }
@@ -337,7 +350,7 @@ private fun Conversation(app: KilnApp, id: String, onOpenModels: () -> Unit, onB
             }
             items(thread, key = { it.id }) { m ->
                 val liveText = live?.takeIf { it.messageId == m.id }
-                MessageItem(app, c, m, tree, liveText?.text, busy, onEdit = { editing = it })
+                MessageItem(app, c, m, tree, liveText?.text, busy, onEdit = { editing = it }, onSaveFiles = { saveFiles = it })
             }
             live?.let { l ->
                 if (l.conversationId == id && thread.none { it.id == l.messageId }) item(key = l.messageId) { LiveItem(l.text, l.phase, l.location) }
@@ -375,6 +388,9 @@ private fun Conversation(app: KilnApp, id: String, onOpenModels: () -> Unit, onB
             }) { Icon(Icons.AutoMirrored.Outlined.Send, "Send") }
         }
     }
+
+    saveFiles?.let { files -> SaveFilesDialog(app, c.title, files) { saveFiles = null } }
+    attachNoteGlobal?.let { n -> AlertDialog(onDismissRequest = { attachNoteGlobal = null }, confirmButton = { TextButton({ attachNoteGlobal = null }) { Text("OK") } }, text = { Text(n) }) }
 
     editing?.let { m ->
         var text by remember(m.id) { mutableStateOf(m.content) }
@@ -417,7 +433,8 @@ fun LocationBadge(location: ProcessingLocation, detail: String) {
 }
 
 @Composable
-private fun MessageItem(app: KilnApp, c: ConversationEntity, m: MessageEntity, tree: MessageTree<MessageEntity>, liveText: String?, busy: Boolean, onEdit: (MessageEntity) -> Unit) {
+private fun MessageItem(app: KilnApp, c: ConversationEntity, m: MessageEntity, tree: MessageTree<MessageEntity>, liveText: String?, busy: Boolean,
+                        onEdit: (MessageEntity) -> Unit, onSaveFiles: (List<CodeFile>) -> Unit) {
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
     val isUser = m.role == "user"
@@ -453,6 +470,13 @@ private fun MessageItem(app: KilnApp, c: ConversationEntity, m: MessageEntity, t
             IconButton(onClick = { clipboard.setText(AnnotatedString(m.content)) }) { Icon(Icons.Outlined.ContentCopy, "Copy message", Modifier.size(18.dp)) }
             if (isUser && !busy) IconButton(onClick = { onEdit(m) }) { Icon(Icons.Outlined.Edit, "Edit and resend", Modifier.size(18.dp)) }
             if (!isUser && !busy) IconButton(onClick = { app.chat.regenerate(c.id, m.id) }) { Icon(Icons.Outlined.Refresh, "Regenerate", Modifier.size(18.dp)) }
+            if (!isUser && liveText == null) {
+                val files = remember(m.content) { CodeFiles.unique(CodeFiles.extract(m.content)) }
+                if (files.isNotEmpty()) TextButton(onClick = { onSaveFiles(files) }) {
+                    Icon(Icons.Outlined.FolderZip, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp))
+                    Text(if (files.size == 1) "Save file" else "Save ${files.size} files")
+                }
+            }
             if (siblings.size > 1) {
                 IconButton(enabled = idx > 0 && !busy, onClick = { scope.launch { app.chat.switchBranch(c.id, siblings[idx - 1].id) } }) { Icon(Icons.Outlined.ChevronLeft, "Previous branch") }
                 Text("${idx + 1}/${siblings.size}", style = MaterialTheme.typography.labelMedium)
@@ -482,4 +506,51 @@ private fun Thumb(bytes: ByteArray, modifier: Modifier, onRemove: (() -> Unit)?)
             Surface(shape = RoundedCornerShape(11.dp), color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)) { Icon(Icons.Outlined.Close, "Remove image", Modifier.size(16.dp)) }
         } }
     }
+}
+
+
+/** Saves code blocks from replies as a .zip or as a new project (Project Explorer, Editor, Agent). */
+@Composable
+private fun SaveFilesDialog(app: KilnApp, title: String, initial: List<CodeFile>, onDismiss: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current
+    var files by remember { mutableStateOf(initial.map { it to true }) }
+    var status by remember { mutableStateOf<String?>(null) }
+    val chosen = files.filter { it.second }.map { it.first }
+    val valid = chosen.isNotEmpty() && chosen.all { CodeFiles.safe(it.path) } && chosen.map { it.path }.toSet().size == chosen.size
+    val zipLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri: Uri? ->
+        if (uri != null) scope.launch {
+            status = runCatching { withContext(Dispatchers.IO) { ctx.contentResolver.openOutputStream(uri)!!.use { CodeFiles.zip(chosen, it) } } }
+                .fold({ "Saved ${chosen.size} files as a .zip." }, { "Could not save: ${it.message}" })
+        }
+    }
+    var project by remember { mutableStateOf(title.replace(Regex("[^A-Za-z0-9._ -]"), "").trim().take(40).ifBlank { "chat-code" }) }
+    AlertDialog(onDismissRequest = onDismiss, title = { Text("Save code as files") }, text = {
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("File names come from the reply; edit them if they're wrong. Folders are allowed (css/site.css).", style = MaterialTheme.typography.bodySmall)
+            files.forEachIndexed { i, (f, on) ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(on, { v -> files = files.mapIndexed { j, p -> if (j == i) p.first to v else p } })
+                    OutlinedTextField(f.path, { v -> files = files.mapIndexed { j, p -> if (j == i) p.first.copy(path = v.trim()) to p.second else p } },
+                        Modifier.weight(1f), singleLine = true, isError = !CodeFiles.safe(f.path),
+                        supportingText = { Text("${f.content.lines().size - 1} lines") })
+                }
+            }
+            HorizontalDivider()
+            OutlinedTextField(project, { project = it }, label = { Text("Project name") }, singleLine = true)
+            status?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary) }
+        }
+    }, confirmButton = {
+        Row {
+            TextButton({ zipLauncher.launch("${project.ifBlank { "code" }}.zip") }, enabled = valid) { Text("Save .zip") }
+            TextButton({
+                status = runCatching {
+                    val p = app.projects.create(project, "empty")
+                    chosen.forEach { p.fs.write(it.path, it.content) }
+                    app.projects.current.value = p.name
+                    "Created project \"${p.name}\" with ${chosen.size} files. Open it in Project Explorer, Code Editor or Coding Agent."
+                }.getOrElse { "Could not create the project: ${it.message}" }
+            }, enabled = valid && project.isNotBlank()) { Text("New project") }
+        }
+    }, dismissButton = { TextButton(onDismiss) { Text("Close") } })
 }

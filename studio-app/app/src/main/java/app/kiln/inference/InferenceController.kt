@@ -87,9 +87,21 @@ class InferenceController(
         }
     }
 
+    /** Short reason shown next to "CPU" in a reply's badge, or null when an accelerator ran it. */
+    fun cpuReason(loaded: app.kiln.llama.LoadedModel): String? {
+        if (loaded.params.device.isNotEmpty() && loaded.offloadedLayers > 0) return null
+        return when {
+            loaded.backend.contains(" — ") -> "${loaded.params.device.ifEmpty { "GPU/NPU" }.let { if (it.startsWith("HTP")) "NPU" else "GPU" }} refused this model"
+            loaded.params.device.isNotEmpty() -> "nothing offloaded"
+            settings.value[Settings.computeDevice] == "cpu" -> "chosen in Settings"
+            accelerators().isEmpty() -> "no GPU/NPU available, see Usage › Hardware diagnostics"
+            else -> null
+        }
+    }
+
     /** Devices llama.cpp registered at runtime that can hold model layers, best first (NPU, GPU). */
     fun accelerators(): List<app.kiln.llama.BackendDevice> =
-        hardware.value?.runtime?.devices.orEmpty().filter { !it.isCpu && (it.name.startsWith("HTP") || it.type == "gpu" || it.type == "igpu") }
+        (engine.runtime ?: hardware.value?.runtime)?.devices.orEmpty().filter { !it.isCpu && (it.name.startsWith("HTP") || it.type == "gpu" || it.type == "igpu") }
             .sortedBy { if (it.name.startsWith("HTP")) 0 else 1 }
 
     private fun resolveDevice(choice: String): String = when (choice) {
@@ -101,6 +113,8 @@ class InferenceController(
     /** Loads [model] unless it is already loaded with the same parameters. */
     suspend fun ensureLoaded(model: InstalledModel, availableRam: Long?): LoadedModel = lock.withLock {
         touch()
+        // Make sure the backends are registered before Auto picks a device (the hardware probe may still be running).
+        runCatching { engine.runtimeInfo() }
         val requested = loadParams()
         // Once an accelerator refused this model, keep using the CPU for it until settings change.
         val params = if (refused == model.file.absolutePath to requested) requested.copy(device = "") else requested

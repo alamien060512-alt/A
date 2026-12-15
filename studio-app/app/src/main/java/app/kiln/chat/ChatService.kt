@@ -181,7 +181,8 @@ class ChatService(
                 _live.value = LiveReply(conversationId, replyId, "", location, "Loading ${model.name}…")
                 inference.busy = true
                 val loaded = inference.ensureLoaded(model, availableRam())
-                base = base.copy(modelLabel = "${model.name} · ${loaded.backend.substringBefore(" — ").substringBefore(" (")}")
+                base = base.copy(modelLabel = "${model.name} · ${loaded.backend.substringBefore(" — ").substringBefore(" (")}" +
+                    (inference.cpuReason(loaded)?.let { " ($it)" } ?: ""))
                 val maxTokens = s[Settings.maxTokens].toInt()
                 val budget = loaded.context - maxTokens.coerceAtMost(loaded.context / 2)
                 if (media.isNotEmpty()) {

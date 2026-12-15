@@ -13,6 +13,8 @@
 #include <chrono>
 #include <cstring>
 #include <string>
+#include <mutex>
+#include <dlfcn.h>
 #include <vector>
 
 #include "ggml-backend.h"
@@ -56,7 +58,22 @@ constexpr int ST_ERR_DECODE = -3;
 
 bool abort_cb(void *) { return g_abort.load(); }
 
+// Backend start-up log, shown in Hardware diagnostics so "why CPU?" has a real answer.
+std::mutex g_log_mu;
+std::string g_log;
+
+void keep_log(const char * text) {
+    std::lock_guard<std::mutex> lk(g_log_mu);
+    if (g_log.size() < 64 * 1024) g_log += text;
+}
+
 void log_cb(ggml_log_level level, const char * text, void *) {
+    if (text && level != GGML_LOG_LEVEL_DEBUG) {
+        // Keep everything the accelerator backends say, plus warnings and errors.
+        if (level >= GGML_LOG_LEVEL_WARN || strstr(text, "opencl") || strstr(text, "OpenCL") || strstr(text, "hexagon") ||
+            strstr(text, "HTP") || strstr(text, "htp") || strstr(text, "Adreno") || strstr(text, "ggml_backend") || strstr(text, "offloaded"))
+            keep_log(text);
+    }
     int prio = ANDROID_LOG_DEBUG;
     if (level == GGML_LOG_LEVEL_ERROR) prio = ANDROID_LOG_ERROR;
     else if (level == GGML_LOG_LEVEL_WARN) prio = ANDROID_LOG_WARN;
@@ -137,11 +154,42 @@ std::string piece(const llama_vocab * vocab, llama_token t) {
 extern "C" {
 
 JNIEXPORT jstring JNICALL
+Java_app_kiln_llama_LlamaNative_nativeLog(JNIEnv * env, jobject) {
+    std::lock_guard<std::mutex> lk(g_log_mu);
+    return env->NewStringUTF(g_log.c_str());
+}
+
+JNIEXPORT jstring JNICALL
 Java_app_kiln_llama_LlamaNative_nativeInit(JNIEnv * env, jobject, jstring libDir) {
     if (!g_initialized) {
         llama_log_set(log_cb, nullptr);
         std::string dir = jstr(env, libDir);
         ggml_backend_load_all_from_path(dir.c_str());
+        // Release builds load backends silently. If the GPU/NPU module did not register,
+        // try it once more, loudly, and record why (e.g. a vendor library not exposed to apps).
+        auto has_dev = [](const char * needle) {
+            for (size_t i = 0; i < ggml_backend_dev_count(); i++) {
+                const char * n = ggml_backend_dev_name(ggml_backend_dev_get(i));
+                if (n && strstr(n, needle)) return true;
+            }
+            return false;
+        };
+        struct Probe { const char * file; const char * dev; const char * label; };
+        const Probe probes[] = { {"libggml-opencl.so", "OpenCL", "GPU (OpenCL)"}, {"libggml-hexagon.so", "HTP", "NPU (Hexagon)"} };
+        for (const auto & pr : probes) {
+            if (has_dev(pr.dev)) { keep_log((std::string(pr.label) + ": registered\n").c_str()); continue; }
+            std::string path = dir + "/" + pr.file;
+            void * h = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
+            if (!h) {
+                const char * e = dlerror();
+                keep_log((std::string(pr.label) + ": cannot load " + pr.file + ": " + (e ? e : "unknown error") + "\n").c_str());
+                continue;
+            }
+            dlclose(h);
+            ggml_backend_reg_t reg = ggml_backend_load(path.c_str());
+            if (!reg) { keep_log((std::string(pr.label) + ": module loads but did not initialise (see lines above)\n").c_str()); continue; }
+            keep_log((std::string(pr.label) + ": " + (has_dev(pr.dev) ? "registered on retry" : "backend loaded but reported no usable device") + "\n").c_str());
+        }
         llama_backend_init();
         g_initialized = true;
     }

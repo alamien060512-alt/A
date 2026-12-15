@@ -60,7 +60,7 @@ data class BackendDevice(val name: String, val description: String, val type: St
     val label: String get() = "$kind · ${description.ifBlank { name }}"
 }
 
-data class RuntimeInfo(val systemInfo: String, val devices: List<BackendDevice>) {
+data class RuntimeInfo(val systemInfo: String, val devices: List<BackendDevice>, val acceleratorLog: String = "") {
     /** The ggml CPU variant line, e.g. "CPU : NEON = 1 | ARM_FMA = 1 | DOTPROD = 1 ...". */
     val cpuFeatures: List<String> get() = systemInfo.split('|').map { it.trim() }
         .filter { it.endsWith("= 1") }.map { it.removeSuffix("= 1").trim().removePrefix("CPU :").trim() }
@@ -119,7 +119,7 @@ class LlamaEngine(private val context: Context) {
     private val thread = Executors.newSingleThreadExecutor { r -> Thread(r, "kiln-llama").apply { priority = Thread.NORM_PRIORITY } }
     private val dispatcher = thread.asCoroutineDispatcher()
     private var handle = 0L
-    @Volatile private var runtime: RuntimeInfo? = null
+    @Volatile var runtime: RuntimeInfo? = null; private set
 
     private val _state = MutableStateFlow<EngineState>(EngineState.Idle)
     val state: StateFlow<EngineState> = _state.asStateFlow()
@@ -132,7 +132,7 @@ class LlamaEngine(private val context: Context) {
                 val p = it.split('\t')
                 BackendDevice(p[0], p.getOrElse(1) { "" }, p.getOrElse(2) { "other" }, p.getOrElse(3) { "0" }.toLong(), p.getOrElse(4) { "0" }.toLong())
             }
-            RuntimeInfo(sys, devs).also { runtime = it }
+            RuntimeInfo(sys, devs, LlamaNative.nativeLog()).also { runtime = it }
         }
     }
 

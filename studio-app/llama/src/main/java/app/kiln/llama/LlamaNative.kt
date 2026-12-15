@@ -39,6 +39,8 @@ internal object LlamaNative {
     external fun nativeInit(libDir: String): String
     external fun nativeDevices(): Array<String>
     external fun nativeLastError(): String
+    /** What the GPU/NPU backends said at start-up, and why one is missing. */
+    external fun nativeLog(): String
     external fun nativeLoad(path: String, nCtx: Int, nThreads: Int, nBatch: Int, useMmap: Boolean, flashAttn: Int, device: String, nGpuLayers: Int): Long
     external fun nativeOffload(): IntArray
     external fun nativeUnload(handle: Long)

@@ -19,6 +19,7 @@ Nothing has been run on the Xiaomi Pad 8 by the developer yet; GPU/NPU accelerat
 | Inference | llama.cpp GGUF text inference (JNI) | Tested | Bridge tested end to end on a host build with real models; arm64 build compiles |
 | Inference | Runtime CPU-variant selection (armv8.0 to armv9.2) | Implemented | ggml backend DL; verify on device |
 | Inference | Adreno GPU (OpenCL) and Hexagon NPU (HTP) backends | Implemented | Compiled in (Snapdragon toolchain); offered only if registered at runtime; CPU fallback with reason; verify on the Pad |
+| Inference | Why-CPU reporting (badge reason + GPU/NPU start-up log) | Implemented | Load failures recorded on host test; device log needs the Pad |
 | Inference | Background-safe generation (foreground service) | Implemented | Wake lock + notification with Stop; not yet run on a device |
 | Models | GGUF metadata reader | Tested | Synthetic and real files |
 | Models | Compatibility registry from pinned llama.cpp | Tested | Generated from llama-arch.cpp at build time |
@@ -36,6 +37,7 @@ Nothing has been run on the Xiaomi Pad 8 by the developer yet; GPU/NPU accelerat
 | Providers | Keystore-encrypted API keys | Implemented | Needs a device to verify |
 | Providers | Daily request/token limits and usage | Tested | Limit rules unit-tested |
 | Chat | Messages kept when a conversation is updated | Tested | Fix: REPLACE had cascaded deletes |
+| Chat | Save code from replies as files, a .zip or a new project | Tested | File naming and zip unit-tested; dialog not yet run |
 | Chat | Image attachments and document text in chat | Tested | Provider path tested; local vision path host-tested |
 | Agent | Coding agent with approvals, diffs and undo | Tested | Scripted model behind a fake LAN server |
 | Agent | Project-scoped filesystem | Tested |  |

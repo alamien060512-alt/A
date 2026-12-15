@@ -31,6 +31,9 @@ public class HostTest {
         String[] devs = n.nativeDevices();
         for (String s : devs) System.out.println("device: " + s.replace('\t', '|'));
         check(devs.length >= 1 && devs[0].contains("\tcpu\t"), "devices lists the CPU backend");
+        String accLog = n.nativeLog();
+        System.out.println("accelerator log:\n" + accLog);
+        check(accLog.contains("GPU (OpenCL): cannot load libggml-opencl.so") && accLog.contains("NPU (Hexagon): cannot load"), "missing accelerators are explained");
 
         // GGUF reader against real files
         for (String f : new String[]{"qwen05.gguf", "stories260K.gguf"}) {

@@ -68,6 +68,14 @@ fun PerformanceScreen(app: KilnApp) {
                 hw?.runtime?.let { r ->
                     r.devices.forEach { FactRow("Backend device", "${it.name} (${it.type})") }
                     Text(r.systemInfo.trim(), style = MonoStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (r.acceleratorLog.isNotBlank()) {
+                        val clip = androidx.compose.ui.platform.LocalClipboardManager.current
+                        androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                            Text("GPU / NPU start-up log", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                            androidx.compose.material3.TextButton({ clip.setText(androidx.compose.ui.text.AnnotatedString(r.acceleratorLog)) }) { Text("Copy") }
+                        }
+                        Text(r.acceleratorLog.trim().takeLast(6000), style = MonoStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
             }
             Panel("Hardware diagnostics", card, trailing = { OutlinedButton(onClick = { app.refreshHardware() }) { Text("Re-run") } }) {
