@@ -2,7 +2,6 @@ package app.kiln.core.nav
 
 /** Top-level groups shown as headers in the sidebar. */
 enum class DestinationGroup(val label: String) {
-    Overview("Overview"),
     Assistant("Assistant"),
     Code("Code"),
     Connect("Connect"),
@@ -23,15 +22,13 @@ enum class Destination(
     val phase: Int,
     val summary: String,
 ) {
-    Home("home", "Home", DestinationGroup.Overview, 1,
-        "Active model, backend, projects, tasks and builds at a glance."),
-    Chat("chat", "AI Chat", DestinationGroup.Assistant, 4,
-        "Streaming chat with local, LAN or cloud models. Every reply shows where it ran."),
-    Multimodal("multimodal", "Multimodal Workspace", DestinationGroup.Assistant, 7,
-        "Documents, images, audio and video, each gated by real engine support."),
-    ModelLibrary("models/library", "Model Library", DestinationGroup.Assistant, 3,
+    Chat("chat", "Chat", DestinationGroup.Assistant, 4,
+        "Chat with local, LAN or cloud models. Attach photos, documents, spreadsheets and video. Every reply shows where it ran."),
+    Multimodal("multimodal", "Studio", DestinationGroup.Assistant, 7,
+        "Documents, images, audio and video tools with more control than chat."),
+    ModelLibrary("models/library", "Get models", DestinationGroup.Assistant, 3,
         "Browse, download and import GGUF models with a compatibility registry."),
-    ModelManager("models/manager", "Model Manager", DestinationGroup.Assistant, 3,
+    ModelManager("models/manager", "My models", DestinationGroup.Assistant, 3,
         "Load, unload, profile and benchmark installed models."),
     Agent("agent", "Coding Agent", DestinationGroup.Code, 5,
         "Project-scoped agent with approvals, checkpoints and rollback."),

@@ -15,3 +15,7 @@
 -dontwarn com.tom_roush.**
 -dontwarn com.gemalto.jp2.**
 -dontwarn org.bouncycastle.**
+
+# SVG pictures drawn from model replies.
+-keep class com.caverock.androidsvg.** { *; }
+-dontwarn com.caverock.androidsvg.**

@@ -41,7 +41,11 @@ object DocumentText {
         DocKind.Html -> DocText(name, listOf(DocText.Section("page", html(input.readBytes().toString(Charsets.UTF_8)))))
         DocKind.Text -> DocText(name, listOf(DocText.Section("text", input.readBytes().toString(Charsets.UTF_8))))
         DocKind.Pdf -> throw DocumentException("PDF needs the PDF reader.")
-        null -> throw DocumentException("Unsupported file type: $name")
+        null -> throw DocumentException(when (name.substringAfterLast('.', "").lowercase()) {
+            "xls", "doc", "ppt" -> "$name is an old Office format. Open it and use Save As to make a .xlsx, .docx or .pptx, then attach that."
+            "pages", "numbers", "key" -> "$name is an Apple format. Export it as PDF, .docx or .xlsx first."
+            else -> "Kiln can't read $name. It reads PDF, Word, Excel, PowerPoint, OpenDocument, HTML, text, CSV and code files."
+        })
     }
 
     private fun unzip(input: InputStream, want: (String) -> Boolean): Map<String, ByteArray> {
@@ -108,6 +112,9 @@ object DocumentText {
                         if (c.localName == "c") {
                             var v = ""
                             c.walk { x -> if (x.localName == "v" || (x.localName == "t" && c.getAttribute("t") == "inlineStr")) v = x.textContent }
+                            // Empty cells are not stored, so place this one by its column letter (B7 -> 1).
+                            val col = c.getAttribute("r").takeWhile { it.isLetter() }.uppercase().fold(0) { a, ch -> a * 26 + (ch - 'A' + 1) } - 1
+                            while (col > cells.size) cells += ""
                             cells += if (c.getAttribute("t") == "s") shared.getOrElse(v.toIntOrNull() ?: -1) { v } else v
                         }
                     }

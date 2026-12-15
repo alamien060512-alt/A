@@ -7,6 +7,8 @@ sealed interface MdBlock {
     data class ListItem(val ordered: Boolean, val marker: String, val text: String, val indent: Int) : MdBlock
     data class Quote(val text: String) : MdBlock
     data class Paragraph(val text: String) : MdBlock
+    /** A pipe table. [header] may be empty; every row has the header's column count. */
+    data class Table(val header: List<String>, val rows: List<List<String>>) : MdBlock
     data object Rule : MdBlock
 }
 
@@ -23,6 +25,13 @@ object Markdown {
     private val heading = Regex("""^(#{1,6})\s+(.*)$""")
     private val bullet = Regex("""^(\s*)([-*+])\s+(.*)$""")
     private val ordered = Regex("""^(\s*)(\d{1,9}[.)])\s+(.*)$""")
+    private val tableSep = Regex("""^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$""")
+
+    private fun cells(line: String): List<String> {
+        val t = line.trim().removePrefix("|").removeSuffix("|")
+        return t.split(Regex("(?<!\\\\)\\|")).map { it.trim().replace("\\|", "|") }
+    }
+
     private val fence = Regex("""^\s*(```|~~~)\s*([\w+#.-]*)\s*$""")
 
     /** Works on partial (still streaming) text: an unclosed fence is a Code block with closed=false. */
@@ -48,6 +57,19 @@ object Markdown {
                 }
                 out += MdBlock.Code(f.groupValues[2], code.toString(), closed)
                 i++; continue
+            }
+            if (line.contains('|') && i + 1 < lines.size && tableSep.matches(lines[i + 1]) && lines[i + 1].contains('-')) {
+                flush()
+                val header = cells(line)
+                val rows = mutableListOf<List<String>>()
+                var j = i + 2
+                while (j < lines.size && lines[j].contains('|') && lines[j].isNotBlank()) {
+                    val c = cells(lines[j])
+                    rows += List(header.size) { k -> c.getOrElse(k) { "" } }
+                    j++
+                }
+                out += MdBlock.Table(header, rows)
+                i = j; continue
             }
             val h = heading.matchEntire(line)
             val b = bullet.matchEntire(line)

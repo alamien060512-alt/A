@@ -63,4 +63,27 @@ object Retrieval {
         appendLine()
         append("Question: ").append(question)
     }
+
+    /**
+     * The text of every attached document for one chat question, within [budgetChars]. If they
+     * all fit they go whole; otherwise only the best passages (BM25 over all documents together),
+     * each numbered and labelled with its file and page/sheet/slide so the answer can cite it.
+     * Null when there are no documents.
+     */
+    fun chatContext(docs: List<DocText>, question: String, budgetChars: Int): String? {
+        if (docs.isEmpty()) return null
+        val total = docs.sumOf { it.chars }
+        val all = docs.flatMap { d -> chunks(d).map { it.copy(label = "${d.title}, ${it.label}") } }.mapIndexed { i, c -> c.copy(index = i) }
+        val whole = total <= budgetChars
+        val chosen = if (whole) all else {
+            var used = 0
+            rank(all, question, k = 40).takeWhile { used += it.text.length; used <= budgetChars }.ifEmpty { all.take(1) }
+        }
+        return buildString {
+            appendLine(if (whole) "The user attached these documents:" else "The user attached documents. These are the passages most relevant to their question:")
+            appendLine("Use them to answer. Cite passages like [2] when you rely on them. If the answer is not in them, say so.")
+            appendLine()
+            append(chosen.joinToString("\n\n") { "[${it.index + 1}] (${it.label})\n${it.text}" })
+        }
+    }
 }

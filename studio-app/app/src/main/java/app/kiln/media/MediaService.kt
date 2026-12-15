@@ -45,6 +45,14 @@ data class StoredDoc(
     val text get() = DocText(title, sections)
 }
 
+/** What a file attached in chat turns into. */
+sealed interface Attached {
+    /** Text the model reads (with retrieval when it is long). */
+    data class Doc(val doc: DocText) : Attached
+    /** Pictures (a photo file, or the pages of a PDF with no text layer) sent to a vision model. */
+    data class Pages(val title: String, val jpegs: List<ByteArray>) : Attached
+}
+
 /**
  * Documents, images, audio and video. Every model call goes through [ModelGateway], so the
  * processing mode decides where anything is sent, exactly as in chat. Imported files are
@@ -60,6 +68,14 @@ class MediaService(
 
     private val _documents = MutableStateFlow<List<StoredDoc>>(emptyList())
     val documents: StateFlow<List<StoredDoc>> = _documents.asStateFlow()
+
+    private val prefs = context.getSharedPreferences("media", Context.MODE_PRIVATE)
+    private val _imageProvider = MutableStateFlow(prefs.getString("imageProvider", null))
+    /** The provider used when chat is in Create mode "Image" (a "provider:<id>" ref), or null. */
+    val imageProvider: StateFlow<String?> = _imageProvider.asStateFlow()
+    var imageProviderRef: String?
+        get() = _imageProvider.value
+        set(v) { prefs.edit().putString("imageProvider", v).apply(); _imageProvider.value = v }
 
     private val _busy = MutableStateFlow<String?>(null)
     /** Notification text while a media task runs (for the foreground service). */
@@ -83,6 +99,19 @@ class MediaService(
         write(doc)
         refresh()
         doc
+    }
+
+    /** For chat: PDF, Word, Excel, PowerPoint, OpenDocument, HTML, text and code become [Attached.Doc]; image files and scanned PDFs become pictures. */
+    suspend fun attach(uri: Uri): Attached = withContext(Dispatchers.IO) {
+        val name = displayName(uri)
+        val mime = mime(uri)
+        if (mime.startsWith("image/")) return@withContext Attached.Pages(name, listOf(MediaCodecs.imageToJpeg(context, uri)))
+        val d = extract(uri, keepScan = true)
+        if (d.scanned) {
+            // No text layer: send the first pages as pictures, and don't keep the copy extract() made.
+            File(docDir, "${d.id}.pdf").delete()
+            Attached.Pages(name, MediaCodecs.pdfPages(context, uri, 0 until 4))
+        } else Attached.Doc(DocText(name, d.sections))
     }
 
     /** Extracts without storing (e.g. to paste a document's text into a chat message). */

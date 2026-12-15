@@ -91,6 +91,8 @@ class KilnApp : Application() {
         gateway = app.kiln.inference.ModelGateway(this, settings, inference, models, providers)
         agent = app.kiln.agent.AgentService(gateway, git, settings, scope, ::shellEnv) { toolProviders.toList() }
         media = app.kiln.media.MediaService(this, gateway, providers)
+        chat.imageGenerator = { ref, prompt, size -> media.generateImage(ref, prompt, size) }
+        chat.imageProviderRef = { media.imageProviderRef }
         mcp = app.kiln.mcp.McpService(this, secrets, settings) { settings.value[Settings.requestTimeoutSeconds].toInt() }
         toolProviders.add(mcp)
         builds = app.kiln.build.BuildService(scope, ::shellEnv)

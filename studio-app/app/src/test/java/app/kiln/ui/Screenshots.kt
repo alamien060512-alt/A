@@ -6,6 +6,7 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
@@ -44,7 +45,7 @@ abstract class ScreenshotBase {
     }
 
     /** Opens the seeded chat; [theme] is "dark" or "light". */
-    protected fun openChat(theme: String, prefix: String) {
+    protected fun openChat(theme: String, prefix: String, drawer: Boolean) {
         val app = ApplicationProvider.getApplicationContext<KilnApp>()
         runBlocking {
             app.settingsRepo.set(Settings.theme, theme)
@@ -58,9 +59,14 @@ abstract class ScreenshotBase {
             val s = app.settings.value
             StudioTheme(s) { androidx.compose.material3.Surface { AppShell(app, s) } }
         }
+        // The app opens on a fresh chat: the welcome page.
+        compose.waitUntil(30_000) { compose.onAllNodesWithText("Hi, I'm Kiln", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        compose.onAllNodesWithText("Developed by imhungry1480").fetchSemanticsNodes().isNotEmpty().let { check(it) { "developer name missing on the welcome page" } }
+        Thread.sleep(300); compose.waitForIdle()
+        save("$prefix-welcome")
+        // Same path a user takes: open the menu on small screens, then pick the chat in the sidebar.
+        if (drawer) { compose.onNodeWithContentDescription("Open menu").performClick(); compose.waitForIdle() }
         compose.waitUntil(30_000) { compose.onAllNodesWithText("Explain coroutines").fetchSemanticsNodes().isNotEmpty() }
-        save("$prefix-home")
-        // Same path a user takes on any screen size: Home > Recent chats > the chat.
         compose.onNodeWithText("Explain coroutines").performClick()
         compose.waitForIdle()
         Thread.sleep(500); compose.waitForIdle()
@@ -81,12 +87,12 @@ abstract class ScreenshotBase {
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w1280dp-h800dp-xhdpi")
 class ScreenshotWideTest : ScreenshotBase() {
-    @Test fun chat() = openChat("dark", "wide")
+    @Test fun chat() = openChat("dark", "wide", drawer = false)
 }
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w420dp-h900dp-port-xhdpi")
 class ScreenshotNarrowTest : ScreenshotBase() {
-    @Test fun chat() = openChat("light", "narrow")
+    @Test fun chat() = openChat("light", "narrow", drawer = true)
 }

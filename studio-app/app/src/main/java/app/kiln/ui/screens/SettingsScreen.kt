@@ -1,6 +1,7 @@
 package app.kiln.ui.screens
 
 import app.kiln.KilnApp
+import app.kiln.core.AppBrand
 import app.kiln.core.capability.CapabilityKind
 import app.kiln.core.capability.CapabilityState
 import androidx.compose.foundation.clickable
@@ -167,6 +168,20 @@ private fun SectionBody(
         Text(section.label, style = MaterialTheme.typography.titleLarge)
         Text(section.description, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         HorizontalDivider(Modifier.padding(vertical = s.sm), color = MaterialTheme.colorScheme.outlineVariant)
+
+        if (section == SettingsSection.General) {
+            val version = remember { runCatching { app.packageManager.getPackageInfo(app.packageName, 0).versionName }.getOrNull().orEmpty() }
+            androidx.compose.material3.Surface(shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainer,
+                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                    Text("About", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(AppBrand.NAME + if (version.isNotBlank()) "  $version" else "", style = MaterialTheme.typography.titleLarge)
+                    Text("Developed by ${AppBrand.DEVELOPER}", style = MaterialTheme.typography.bodyLarge)
+                    Text("Chat, documents, pictures and code. Models run on this device unless you add a LAN or cloud provider.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
 
         val hwReport by app.hardware.collectAsState()
         defs.forEach { def ->

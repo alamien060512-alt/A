@@ -50,18 +50,12 @@ object Settings {
         SettingsSection.General, default = false,
     )
 
-    val sidebarCollapsed = ToggleSetting(
-        "general.sidebarCollapsed", "Start with sidebar collapsed",
-        "On wide screens, open the app with the sidebar showing icons only.",
-        SettingsSection.General, default = false,
-    )
-
     val startDestination = ChoiceSetting(
         "general.startDestination", "Open on launch",
         "The screen shown when the app starts.",
         SettingsSection.General,
         Destination.entries.map { ChoiceOption(it.route, it.label) },
-        default = Destination.Home.route,
+        default = Destination.Chat.route,
     )
 
     // --- Models: generation defaults (each one is passed to llama.cpp's sampler) ---
@@ -112,10 +106,10 @@ object Settings {
     val systemPrompt = TextSetting(
         "models.systemPrompt", "Default system prompt",
         "Instructions sent at the start of every new chat. Each chat can override it.",
-        SettingsSection.Models, default = "You are Kiln, a helpful assistant running on the user's own device. Be concise and accurate. " +
-            "You cannot generate images. For a logo, icon or simple drawing, write it as SVG in a ```svg code block; Kiln can preview and save it. " +
-            "When the user wants code files, a website or a .zip, write each file in full in its own code block with the file name in bold " +
-            "on the line before it (for example **index.html**); Kiln previews them and saves them as files or a .zip.",
+        SettingsSection.Models, default = "Be friendly, clear and accurate, and answer in the language the user writes in. " +
+            "You cannot generate photos. For a logo, icon or simple drawing, write it as SVG in a ```svg code block; Kiln shows it as a picture. " +
+            "When the user wants code files, a website, a table or a spreadsheet, write each file or table in full (a Markdown table for spreadsheets), " +
+            "with the file name in bold on the line before each code block (for example **index.html**); Kiln can preview and save them, and export answers as PDF, Word, Excel or a .zip.",
         maxLength = 4000, multiline = true,
     )
 
@@ -237,7 +231,7 @@ object Settings {
     )
 
     val all: List<SettingDefinition<*>> = listOf(
-        theme, accent, density, textScale, reduceMotion, sidebarCollapsed, startDestination,
+        theme, accent, density, textScale, reduceMotion, startDestination,
         contextLength, storageQuotaGb, temperature, topP, topK, minP, repeatPenalty, maxTokens, seed, stopSequences, systemPrompt,
         computeDevice, gpuLayers, profile, threads, batchSize, useMmap, flashAttention, idleUnloadMinutes, pauseWhenHot,
         processingMode, requestTimeoutSeconds, keepHistory,

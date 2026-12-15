@@ -59,7 +59,9 @@ fun MarkdownText(text: String, modifier: Modifier = Modifier, streaming: Boolean
                 }
                 is MdBlock.Quote -> Text(inline(b.text), style = MaterialTheme.typography.bodyLarge.copy(fontStyle = FontStyle.Italic),
                     color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 12.dp))
-                is MdBlock.Code -> CodeBlock(b.language, b.code, highlightCode = !streaming)
+                is MdBlock.Code -> if (SvgRender.isSvg(b.language, b.code) && (b.closed || !streaming)) SvgBlock(b.code, streaming && !b.closed)
+                    else CodeBlock(b.language, b.code, highlightCode = !streaming)
+                is MdBlock.Table -> TableBlock(b)
                 MdBlock.Rule -> HorizontalDivider()
             }
         }
@@ -127,6 +129,26 @@ fun CodeBlock(language: String, code: String, highlightCode: Boolean = true) {
                 }
             }
             Text(highlighted, style = MonoStyle, modifier = Modifier.horizontalScroll(rememberScrollState()).padding(12.dp))
+        }
+    }
+}
+
+
+/** A pipe table as a grid that scrolls sideways when it is wider than the screen. */
+@Composable
+private fun TableBlock(t: MdBlock.Table) {
+    val c = MaterialTheme.colorScheme
+    val cols = t.header.size.coerceAtLeast(t.rows.maxOfOrNull { it.size } ?: 0)
+    Surface(shape = RoundedCornerShape(8.dp), border = BorderStroke(1.dp, c.outlineVariant), color = c.surface) {
+        Column(Modifier.horizontalScroll(rememberScrollState())) {
+            @Composable fun row(cells: List<String>, header: Boolean) {
+                Row(Modifier.then(if (header) Modifier.background(c.surfaceContainerHigh) else Modifier)) {
+                    for (i in 0 until cols) Text(inline(cells.getOrElse(i) { "" }), style = MaterialTheme.typography.bodyMedium.copy(fontWeight = if (header) FontWeight.SemiBold else FontWeight.Normal),
+                        modifier = Modifier.width(150.dp).padding(horizontal = 10.dp, vertical = 8.dp))
+                }
+            }
+            if (t.header.isNotEmpty()) { row(t.header, true); HorizontalDivider(color = c.outlineVariant) }
+            t.rows.forEachIndexed { i, r -> row(r, false); if (i < t.rows.lastIndex) HorizontalDivider(color = c.outlineVariant.copy(alpha = 0.5f)) }
         }
     }
 }

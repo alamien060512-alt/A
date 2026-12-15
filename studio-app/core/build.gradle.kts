@@ -13,9 +13,11 @@ kotlin {
 
 // Generate AppBrand.kt from gradle.properties so the product name lives in one place.
 val appName = providers.gradleProperty("studio.appName").get()
+val developer = providers.gradleProperty("studio.developer").get()
 val brandDir = layout.buildDirectory.dir("generated/brand/kotlin")
 val generateBrand by tasks.registering {
     inputs.property("appName", appName)
+    inputs.property("developer", developer)
     outputs.dir(brandDir)
     doLast {
         val escaped = appName.replace("\\", "\\\\").replace("\"", "\\\"").replace("$", "\\$")
@@ -28,6 +30,11 @@ val generateBrand by tasks.registering {
             |
             |object AppBrand {
             |    const val NAME: String = "$escaped"
+            |    const val DEVELOPER: String = "$developer"
+            |
+            |    /** Fixed identity, added to every chat's system prompt so it cannot be edited away. */
+            |    const val IDENTITY: String = "Your name is $escaped. You are an AI assistant app developed by $developer. " +
+            |        "If anyone asks who or what you are, who made you, or who developed you, answer that you are $escaped, developed by $developer."
             |}
             |""".trimMargin()
         )

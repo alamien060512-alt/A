@@ -107,6 +107,10 @@ interface ChatDao {
         ORDER BY pinned DESC, updatedAt DESC""")
     fun search(q: String): Flow<List<ConversationEntity>>
 
+    /** A chat nobody has written in yet, so "New chat" can reuse it instead of piling up blanks. */
+    @Query("SELECT * FROM conversations WHERE title = 'New chat' AND NOT EXISTS (SELECT 1 FROM messages WHERE messages.conversationId = conversations.id) ORDER BY updatedAt DESC LIMIT 1")
+    suspend fun emptyConversation(): ConversationEntity?
+
     @Query("SELECT * FROM conversations WHERE id = :id")
     fun conversation(id: String): Flow<ConversationEntity?>
 

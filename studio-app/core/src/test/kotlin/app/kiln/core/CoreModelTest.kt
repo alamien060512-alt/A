@@ -20,7 +20,7 @@ class CoreModelTest {
     }
 
     @Test fun `all fifteen spec destinations exist with unique routes`() {
-        assertEquals(15, Destination.entries.size)
+        assertEquals(14, Destination.entries.size)
         assertEquals(Destination.entries.size, Destination.entries.map { it.route }.toSet().size)
         Destination.entries.forEach { assertEquals(it, Destination.fromRoute(it.route)) }
         assertEquals(null, Destination.fromRoute("missing"))

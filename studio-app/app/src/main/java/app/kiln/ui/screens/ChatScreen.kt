@@ -16,6 +16,9 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -29,6 +32,32 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AddCircleOutline
+import androidx.compose.material.icons.outlined.ArrowDropDown
+import androidx.compose.material.icons.outlined.Brush
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.IosShare
+import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material.icons.outlined.PhotoCamera
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.TableChart
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.InputChip
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.ui.graphics.Color
+import app.kiln.core.AppBrand
+import app.kiln.core.docs.DocText
+import app.kiln.chat.MessageExport
+import app.kiln.media.Attached
+import app.kiln.ui.components.SvgRender
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ChevronLeft
@@ -98,43 +127,12 @@ import kotlinx.coroutines.withContext
 import java.text.DateFormat
 import java.util.Date
 
+/** One conversation, full width. The chat list lives in the shell's sidebar. */
 @Composable
-fun ChatScreen(app: KilnApp, onOpenModels: () -> Unit, initial: String? = null) {
-    var selected by rememberSaveable { mutableStateOf(initial) }
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        if (maxWidth >= 840.dp) {
-            Row(Modifier.fillMaxSize()) {
-                ConversationList(app, selected, Modifier.width(300.dp).fillMaxHeight()) { selected = it }
-                VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                Box(Modifier.weight(1f).fillMaxHeight()) {
-                    val id = selected
-                    if (id == null) EmptyChat(app, onOpenModels) { selected = it } else Conversation(app, id, onOpenModels, onBack = null)
-                }
-            }
-        } else {
-            val id = selected
-            if (id == null) ConversationList(app, null, Modifier.fillMaxSize()) { selected = it }
-            else Conversation(app, id, onOpenModels, onBack = { selected = null })
-        }
-    }
-}
+fun ChatScreen(app: KilnApp, chatId: String, onOpenModels: () -> Unit, showTitle: Boolean) = Conversation(app, chatId, onOpenModels, showTitle)
 
 @Composable
-private fun EmptyChat(app: KilnApp, onOpenModels: () -> Unit, onCreated: (String) -> Unit) {
-    val scope = rememberCoroutineScope()
-    val installed by app.models.installed.collectAsState()
-    Column(Modifier.fillMaxSize().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)) {
-        Text("Start a conversation", style = MaterialTheme.typography.titleLarge)
-        if (installed.isEmpty()) {
-            EmptyNote("No local model is installed yet. Download one to chat fully offline.")
-            OutlinedButton(onClick = onOpenModels) { Text("Open Model Library") }
-        }
-        OutlinedButton(onClick = { scope.launch { onCreated(app.chat.newConversation(installed.firstOrNull()?.ref)) } }) { Text("New chat") }
-    }
-}
-
-@Composable
-private fun ConversationList(app: KilnApp, selected: String?, modifier: Modifier, onSelect: (String) -> Unit) {
+fun ConversationList(app: KilnApp, selected: String?, modifier: Modifier, onSelect: (String) -> Unit) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var query by rememberSaveable { mutableStateOf("") }
@@ -157,9 +155,8 @@ private fun ConversationList(app: KilnApp, selected: String?, modifier: Modifier
 
     Column(modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Chats", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            Text("Your chats", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
             IconButton(onClick = { importer.launch(arrayOf("application/json")) }) { Icon(Icons.Outlined.FileUpload, "Import chat") }
-            FilledIconButton(onClick = { scope.launch { onSelect(app.chat.newConversation(installed.firstOrNull()?.ref)) } }) { Icon(Icons.Outlined.Add, "New chat") }
         }
         OutlinedTextField(query, { query = it }, placeholder = { Text("Search chats") }, leadingIcon = { Icon(Icons.Outlined.Search, null) },
             singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -231,7 +228,7 @@ private fun ConversationRow(app: KilnApp, c: ConversationEntity, selected: Boole
 private data class Target(val ref: String, val label: String, val location: ProcessingLocation, val allowed: Boolean)
 
 @Composable
-private fun Conversation(app: KilnApp, id: String, onOpenModels: () -> Unit, onBack: (() -> Unit)?) {
+private fun Conversation(app: KilnApp, id: String, onOpenModels: () -> Unit, showTitle: Boolean) {
     val s = LocalSpacing.current
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -253,7 +250,7 @@ private fun Conversation(app: KilnApp, id: String, onOpenModels: () -> Unit, onB
             val loc = app.providers.location(it)
             Target("provider:${it.id}", "${it.name} · ${it.model}", loc, mode.allows(loc))
         }
-    val current = targets.firstOrNull { it.ref == c.modelRef }
+    val current = targets.firstOrNull { it.ref == c.modelRef } ?: if (c.modelRef == null) targets.firstOrNull { it.allowed } else null
 
     var input by rememberSaveable(id) { mutableStateOf("") }
     var editing by remember { mutableStateOf<MessageEntity?>(null) }
@@ -281,18 +278,90 @@ private fun Conversation(app: KilnApp, id: String, onOpenModels: () -> Unit, onB
         }
     }
 
+    var exporting by remember(id) { mutableStateOf<MessageEntity?>(null) }
+    var pending by remember(id) { mutableStateOf<List<ByteArray>>(emptyList()) }
+    var pendingDocs by remember(id) { mutableStateOf<List<DocText>>(emptyList()) }
+    var pendingVideo by remember(id) { mutableStateOf<Pair<String, List<ByteArray>>?>(null) }
+    var createMode by remember(id) { mutableStateOf(false) }
+    var attachNote by remember(id) { mutableStateOf<String?>(null) }
+    var attaching by remember(id) { mutableStateOf(false) }
+    var attachMenu by remember { mutableStateOf(false) }
+    val ctx = LocalContext.current
+    val imageMaker by app.media.imageProvider.collectAsState()
+    val allPending = pending.size + (pendingVideo?.second?.size ?: 0)
+
+    val pickImages = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(6)) { uris ->
+        if (uris.isNotEmpty()) scope.launch {
+            attaching = true
+            val r = withContext(Dispatchers.IO) { uris.map { u -> runCatching { MediaCodecs.imageToJpeg(ctx, u) } } }
+            pending = (pending + r.mapNotNull { it.getOrNull() }).take(8)
+            attachNote = if (r.any { it.isFailure }) "Some photos could not be read." else visionNote(app, current)
+            attaching = false
+        }
+    }
+    val takePhoto = rememberLauncherForActivityResult(ActivityResultContracts.TakePicturePreview()) { bmp ->
+        if (bmp != null) { pending = (pending + MediaCodecs.jpeg(bmp)).take(8); attachNote = visionNote(app, current) }
+    }
+    val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) scope.launch {
+            attaching = true; attachNote = null
+            val notes = ArrayList<String>()
+            uris.forEach { u ->
+                runCatching { app.media.attach(u) }.fold({ a ->
+                    when (a) {
+                        is Attached.Doc -> pendingDocs = pendingDocs + a.doc
+                        is Attached.Pages -> { pending = (pending + a.jpegs).take(8); notes += visionNote(app, current) ?: "${a.title} has no text layer, so its pages are sent as pictures." }
+                    }
+                }, { notes += "${app.media.displayName(u)}: ${it.message}" })
+            }
+            attachNote = notes.joinToString("\n").ifBlank { null }
+            attaching = false
+        }
+    }
+    val pickVideo = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) scope.launch {
+            attaching = true; attachNote = null
+            runCatching { withContext(Dispatchers.IO) { MediaCodecs.videoFrames(ctx, uri, 6, 640) } }.fold({ (dur, frames) ->
+                if (frames.isEmpty()) attachNote = "No frames could be read from that video."
+                else {
+                    pendingVideo = "%d:%02d".format(dur / 60000, dur / 1000 % 60).let { len ->
+                        "[The user attached the video \"${app.media.displayName(uri)}\" ($len). The ${frames.size} images are frames taken evenly across it, in order.]" to frames.map { it.jpeg }
+                    }
+                    attachNote = visionNote(app, current) ?: "Kiln looks at ${frames.size} frames from the video (it does not hear the sound)."
+                }
+            }, { attachNote = "Could not read that video: ${it.message}" })
+            attaching = false
+        }
+    }
+    val dictate = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        r.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let { input = (input + " " + it).trim() }
+    }
+    fun send() {
+        val text = input.ifBlank { when { pendingDocs.isNotEmpty() -> "Summarize this."; allPending > 0 -> "Describe this."; else -> "" } }
+        if (text.isBlank() && allPending == 0) return
+        val imgs = pending + (pendingVideo?.second ?: emptyList())
+        val docs = pendingDocs; val video = pendingVideo?.first
+        val kind = if (createMode) (if (imageMaker != null) "image" else "draw") else null
+        input = ""; pending = emptyList(); pendingDocs = emptyList(); pendingVideo = null; attachNote = null; createMode = false
+        scope.launch {
+            if (c.modelRef == null && targets.isNotEmpty()) app.db.chat().upsert(c.copy(modelRef = targets.first().ref))
+            app.chat.send(id, text, imgs, docs, video, kind)
+        }
+    }
+
     Column(Modifier.fillMaxSize().imePadding()) {
-        // Header: title, model/provider picker with its processing location, actions.
-        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (onBack != null) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back to chats") }
-            Text(c.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(start = 8.dp))
+        // Header: title (wide screens), model picker with its processing location, actions.
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (showTitle) Text(c.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            else Spacer(Modifier.weight(1f))
             var pick by remember { mutableStateOf(false) }
             Box {
-                OutlinedButton(onClick = { pick = true }) {
-                    Text(current?.let { "${it.label} · ${it.location.label}" } ?: "Choose model", maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 260.dp))
+                FilledTonalButton(onClick = { pick = true }, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp)) {
+                    Text(current?.let { it.label.substringBefore(" · ") } ?: "Choose a model", maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 220.dp))
+                    Icon(Icons.Outlined.ArrowDropDown, null)
                 }
                 DropdownMenu(pick, { pick = false }) {
-                    if (targets.isEmpty()) DropdownMenuItem({ Text("No models installed: open Model Library") }, { pick = false; onOpenModels() })
+                    if (targets.isEmpty()) DropdownMenuItem({ Text("No models yet: get one") }, { pick = false; onOpenModels() })
                     targets.forEach { t ->
                         DropdownMenuItem(
                             text = { Text("${t.label}  ·  ${t.location.label}" + if (!t.allowed) "  (blocked by Settings › Network)" else "") },
@@ -306,98 +375,109 @@ private fun Conversation(app: KilnApp, id: String, onOpenModels: () -> Unit, onB
             Box {
                 IconButton(onClick = { more = true }) { Icon(Icons.Outlined.MoreVert, "More") }
                 DropdownMenu(more, { more = false }) {
-                    DropdownMenuItem({ Text("System prompt…") }, { more = false; showSystem = true })
-                    DropdownMenuItem({ Text("Export as Markdown") }, { more = false; exportLauncher.launch("${c.title.take(40)}.md") })
-                    DropdownMenuItem({ Text("Export as JSON (all branches)") }, { more = false; exportLauncher.launch("${c.title.take(40)}.json") })
                     DropdownMenuItem({ Text("Save all code as files / .zip") }, {
                         more = false
                         saveFiles = CodeFiles.merge(thread.filter { it.role == "assistant" }.map { it.content }).ifEmpty { null }
-                        if (saveFiles == null) attachNoteGlobal = "No code blocks in this chat yet."
+                        if (saveFiles == null) attachNoteGlobal = "No code in this chat yet."
                     })
+                    DropdownMenuItem({ Text("Export chat as Markdown") }, { more = false; exportLauncher.launch("${c.title.take(40)}.md") })
+                    DropdownMenuItem({ Text("Export chat as JSON (all branches)") }, { more = false; exportLauncher.launch("${c.title.take(40)}.json") })
+                    DropdownMenuItem({ Text("Instructions for this chat…") }, { more = false; showSystem = true })
                 }
             }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-        var pending by remember(id) { mutableStateOf<List<ByteArray>>(emptyList()) }
-        var attachNote by remember(id) { mutableStateOf<String?>(null) }
-        var attachMenu by remember { mutableStateOf(false) }
-        val ctx = LocalContext.current
-        val pickImages = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(4)) { uris ->
-            scope.launch {
-                val r = withContext(Dispatchers.IO) { uris.map { u -> runCatching { MediaCodecs.imageToJpeg(ctx, u) } } }
-                pending = (pending + r.mapNotNull { it.getOrNull() }).take(4)
-                attachNote = if (r.any { it.isFailure }) "Some images could not be read." else visionNote(app, current)
-            }
-        }
-        val takePhoto = rememberLauncherForActivityResult(ActivityResultContracts.TakePicturePreview()) { bmp ->
-            if (bmp != null) { pending = (pending + MediaCodecs.jpeg(bmp)).take(4); attachNote = visionNote(app, current) }
-        }
-        val pickDoc = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-            if (uri != null) scope.launch {
-                runCatching { app.media.extract(uri) }.fold({ d ->
-                    val body = d.sections.joinToString("\n\n") { it.text }
-                    val cut = body.take(24_000)
-                    input = (input.trimEnd() + "\n\n" + "Document \"${d.title}\"" + (if (cut.length < body.length) " (first ${cut.length} of ${body.length} characters)" else "") +
-                        ":\n```\n" + cut + "\n```\n").trimStart()
-                    attachNote = null
-                }, { attachNote = it.message })
-            }
-        }
-
-        LazyColumn(state = listState, modifier = Modifier.weight(1f).fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(s.lg),
-            verticalArrangement = Arrangement.spacedBy(s.md)) {
-            if (thread.isEmpty() && !busy) item {
-                EmptyNote(if (current == null) "Pick a model above, then type a message." else "Messages to ${current.label} are processed ${current.location.label.lowercase()}.")
-            }
-            items(thread, key = { it.id }) { m ->
-                val liveText = live?.takeIf { it.messageId == m.id }
-                MessageItem(app, c, m, tree, liveText?.text, busy, onEdit = { editing = it }, onSaveFiles = { saveFiles = it }, onPreview = { preview = it })
-            }
-            live?.let { l ->
-                if (l.conversationId == id && thread.none { it.id == l.messageId }) item(key = l.messageId) { LiveItem(l.text, l.phase, l.location) }
-                else if (l.conversationId == id) item(key = "phase") { Text(l.phase, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+            Box(Modifier.widthIn(max = 840.dp).fillMaxSize()) {
+                if (thread.isEmpty() && live == null) Welcome(current != null) { sug ->
+                    when (sug) {
+                        Suggestion.Picture -> createMode = true
+                        Suggestion.Document -> pickFiles.launch(arrayOf("*/*"))
+                        Suggestion.Photo -> pickImages.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        Suggestion.Video -> pickVideo.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                        Suggestion.Spreadsheet -> input = "Create a monthly household budget as a spreadsheet, with columns for category, planned and actual."
+                        Suggestion.Website -> input = "Make a simple website for a small bakery with a menu and a contact section."
+                    }
+                } else LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = s.md, vertical = s.lg),
+                    verticalArrangement = Arrangement.spacedBy(s.lg)) {
+                    items(thread, key = { it.id }) { m ->
+                        val liveText = live?.takeIf { it.messageId == m.id }
+                        MessageItem(app, c, m, tree, liveText?.text, busy, onEdit = { editing = it }, onSaveFiles = { saveFiles = it }, onPreview = { preview = it }, onExport = { exporting = it })
+                    }
+                    live?.let { l ->
+                        if (l.conversationId == id && thread.none { it.id == l.messageId }) item(key = l.messageId) { LiveItem(l.text, l.phase, l.location) }
+                        else if (l.conversationId == id) item(key = "phase") { Text(l.phase, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    }
+                }
             }
         }
 
-        // Composer
+        // Composer: one rounded box with attachments above the text and the buttons below it.
         val codeFiles = remember(thread) { CodeFiles.merge(thread.filter { it.role == "assistant" && it.error == null }.map { it.content }) }
-        if (codeFiles.isNotEmpty() && !busy) Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            androidx.compose.material3.AssistChip({ saveFiles = codeFiles }, label = { Text("Save ${codeFiles.size} code file${if (codeFiles.size == 1) "" else "s"} as .zip / project") },
-                leadingIcon = { Icon(Icons.Outlined.FolderZip, null, Modifier.size(18.dp)) })
-            CodeFiles.previewHtml(codeFiles)?.let { page -> androidx.compose.material3.AssistChip({ preview = page }, label = { Text("Preview") },
-                leadingIcon = { Icon(Icons.Outlined.PlayArrow, null, Modifier.size(18.dp)) }) }
-        }
-        if (pending.isNotEmpty() || attachNote != null) Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            pending.forEachIndexed { i, b -> Thumb(b, Modifier.size(56.dp)) { pending = pending.filterIndexed { j, _ -> j != i } } }
-            attachNote?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f)) }
-        }
-        Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.Bottom) {
-            Box {
-                IconButton({ attachMenu = true }, enabled = !busy) { Icon(Icons.Outlined.AttachFile, "Attach") }
-                DropdownMenu(attachMenu, { attachMenu = false }) {
-                    DropdownMenuItem({ Text("Images") }, { attachMenu = false; pickImages.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) })
-                    DropdownMenuItem({ Text("Take photo") }, { attachMenu = false; runCatching { takePhoto.launch(null) }.onFailure { attachNote = "No camera app is available." } })
-                    DropdownMenuItem({ Text("Document (insert its text)") }, { attachMenu = false; pickDoc.launch(arrayOf("*/*")) })
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
+            Column(Modifier.widthIn(max = 840.dp).fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (codeFiles.isNotEmpty() && !busy) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AssistChip({ saveFiles = codeFiles }, label = { Text("Save ${codeFiles.size} code file${if (codeFiles.size == 1) "" else "s"} as .zip / project") },
+                        leadingIcon = { Icon(Icons.Outlined.FolderZip, null, Modifier.size(18.dp)) })
+                    CodeFiles.previewHtml(codeFiles)?.let { page -> AssistChip({ preview = page }, label = { Text("Preview") }, leadingIcon = { Icon(Icons.Outlined.PlayArrow, null, Modifier.size(18.dp)) }) }
                 }
+                attachNote?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                Surface(shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceContainer, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                    Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+                        if (pending.isNotEmpty() || pendingDocs.isNotEmpty() || pendingVideo != null || attaching || createMode) androidx.compose.foundation.lazy.LazyRow(
+                            Modifier.padding(start = 8.dp, top = 4.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            if (createMode) item { InputChip(true, { createMode = false }, label = { Text(if (imageMaker != null) "Making a picture" else "Drawing (SVG)") },
+                                leadingIcon = { Icon(Icons.Outlined.Brush, null, Modifier.size(18.dp)) }, trailingIcon = { Icon(Icons.Outlined.Close, "Turn off", Modifier.size(16.dp)) }) }
+                            itemsIndexed(pending) { i, b -> Thumb(b, Modifier.size(56.dp)) { pending = pending.filterIndexed { j, _ -> j != i } } }
+                            pendingVideo?.let { v -> item { InputChip(true, { pendingVideo = null }, label = { Text("Video · ${v.second.size} frames") },
+                                leadingIcon = { Icon(Icons.Outlined.Movie, null, Modifier.size(18.dp)) }, trailingIcon = { Icon(Icons.Outlined.Close, "Remove video", Modifier.size(16.dp)) }) } }
+                            itemsIndexed(pendingDocs) { i, d -> InputChip(true, { pendingDocs = pendingDocs.filterIndexed { j, _ -> j != i } }, label = { Text(d.title, maxLines = 1, modifier = Modifier.widthIn(max = 180.dp)) },
+                                leadingIcon = { Icon(Icons.Outlined.Description, null, Modifier.size(18.dp)) }, trailingIcon = { Icon(Icons.Outlined.Close, "Remove ${d.title}", Modifier.size(16.dp)) }) }
+                            if (attaching) item { androidx.compose.material3.CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp) }
+                        }
+                        TextField(input, { input = it },
+                            placeholder = { Text(when {
+                                createMode -> "Describe the picture you want…"
+                                current == null -> "Choose a model first"
+                                else -> "Ask ${AppBrand.NAME} anything"
+                            }) },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp, max = 200.dp), maxLines = 8,
+                            colors = TextFieldDefaults.colors(focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
+                                focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent, disabledIndicatorColor = Color.Transparent))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box {
+                                IconButton({ attachMenu = true }, enabled = !busy) { Icon(Icons.Outlined.AddCircleOutline, "Add photos, files or video") }
+                                DropdownMenu(attachMenu, { attachMenu = false }) {
+                                    DropdownMenuItem({ Text("Photo library") }, { attachMenu = false; pickImages.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                                        leadingIcon = { Icon(Icons.Outlined.Image, null) })
+                                    DropdownMenuItem({ Text("Take a photo") }, { attachMenu = false; runCatching { takePhoto.launch(null) }.onFailure { attachNote = "No camera app is available." } },
+                                        leadingIcon = { Icon(Icons.Outlined.PhotoCamera, null) })
+                                    DropdownMenuItem({ Text("File: PDF, Word, Excel, PowerPoint…") }, { attachMenu = false; pickFiles.launch(arrayOf("*/*")) },
+                                        leadingIcon = { Icon(Icons.Outlined.Description, null) })
+                                    DropdownMenuItem({ Text("Video") }, { attachMenu = false; pickVideo.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) },
+                                        leadingIcon = { Icon(Icons.Outlined.Movie, null) })
+                                }
+                            }
+                            FilterChip(createMode, { createMode = !createMode }, label = { Text("Create picture") }, leadingIcon = { Icon(Icons.Outlined.Brush, null, Modifier.size(18.dp)) })
+                            Spacer(Modifier.weight(1f))
+                            IconButton({
+                                runCatching { dictate.launch(android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                                    .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                                    .putExtra(android.speech.RecognizerIntent.EXTRA_PREFER_OFFLINE, true)) }.onFailure { attachNote = "No speech recogniser is installed." }
+                            }, enabled = !busy) { Icon(Icons.Outlined.Mic, "Speak") }
+                            if (busy) FilledIconButton(onClick = { app.chat.stop() }) { Icon(Icons.Outlined.Stop, "Stop") }
+                            else FilledIconButton(enabled = input.isNotBlank() || allPending > 0 || pendingDocs.isNotEmpty(), onClick = ::send) { Icon(Icons.AutoMirrored.Outlined.Send, "Send") }
+                        }
+                    }
+                }
+                Text("${AppBrand.NAME}, developed by ${AppBrand.DEVELOPER}. It can make mistakes; check important answers.", style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.align(Alignment.CenterHorizontally))
             }
-            OutlinedTextField(input, { input = it }, placeholder = { Text(current?.let { "Message ${it.label} (${it.location.label})" } ?: "Choose a model first") },
-                modifier = Modifier.weight(1f).heightIn(min = 52.dp, max = 220.dp), maxLines = 8)
-            Spacer(Modifier.width(8.dp))
-            if (busy) FilledIconButton(onClick = { app.chat.stop() }) { Icon(Icons.Outlined.Stop, "Stop generating") }
-            else FilledIconButton(enabled = input.isNotBlank() || pending.isNotEmpty(), onClick = {
-                val text = input.ifBlank { "Describe this image." }
-                val imgs = pending
-                input = ""; pending = emptyList(); attachNote = null
-                scope.launch {
-                    if (c.modelRef == null && targets.isNotEmpty()) app.db.chat().upsert(c.copy(modelRef = targets.first().ref))
-                    app.chat.send(id, text, imgs)
-                }
-            }) { Icon(Icons.AutoMirrored.Outlined.Send, "Send") }
         }
     }
 
+    exporting?.let { m -> ExportDialog(app, c.title, m.content) { exporting = null } }
     preview?.let { html -> PreviewDialog(html) { preview = null } }
     saveFiles?.let { files -> SaveFilesDialog(app, c.title, files) { saveFiles = null } }
     attachNoteGlobal?.let { n -> AlertDialog(onDismissRequest = { attachNoteGlobal = null }, confirmButton = { TextButton({ attachNoteGlobal = null }) { Text("OK") } }, text = { Text(n) }) }
@@ -444,24 +524,42 @@ fun LocationBadge(location: ProcessingLocation, detail: String) {
 
 @Composable
 private fun MessageItem(app: KilnApp, c: ConversationEntity, m: MessageEntity, tree: MessageTree<MessageEntity>, liveText: String?, busy: Boolean,
-                        onEdit: (MessageEntity) -> Unit, onSaveFiles: (List<CodeFile>) -> Unit, onPreview: (String) -> Unit) {
+                        onEdit: (MessageEntity) -> Unit, onSaveFiles: (List<CodeFile>) -> Unit, onPreview: (String) -> Unit, onExport: (MessageEntity) -> Unit) {
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
     val isUser = m.role == "user"
     val siblings = tree.siblings(m.id)
     val idx = siblings.indexOfFirst { it.id == m.id }
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
-        Text(if (isUser) "You" else "Assistant", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        val content = liveText ?: m.content
+    val content = liveText ?: m.content
+    val speaking by app.speech.speaking.collectAsState()
+    val ctx = LocalContext.current
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp), horizontalAlignment = if (isUser) Alignment.End else Alignment.Start) {
         if (isUser) {
             val imgs = remember(m.id) { app.chat.images(m.id) }
-            if (imgs.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                imgs.forEach { f -> Thumb(remember(f) { f.readBytes() }, Modifier.size(width = 160.dp, height = 120.dp), null) }
+            val docs = remember(m.id) { app.chat.docs(m.id).map { it.title } }
+            val video = remember(m.id) { app.chat.videoNote(m.id) }
+            val create = remember(m.id) { app.chat.createKind(m.id) }
+            if (imgs.isNotEmpty()) androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(imgs) { f -> Thumb(remember(f) { f.readBytes() }, Modifier.size(width = 150.dp, height = 112.dp), null) }
             }
-            Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
-                Text(content, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(12.dp))
+            docs.forEach { d -> AssistChip({}, label = { Text(d, maxLines = 1, modifier = Modifier.widthIn(max = 240.dp)) }, leadingIcon = { Icon(Icons.Outlined.Description, null, Modifier.size(18.dp)) }) }
+            if (video != null) AssistChip({}, label = { Text("Video") }, leadingIcon = { Icon(Icons.Outlined.Movie, null, Modifier.size(18.dp)) })
+            if (create != null) AssistChip({}, label = { Text(if (create == "image") "Create picture" else "Drawing") }, leadingIcon = { Icon(Icons.Outlined.Brush, null, Modifier.size(18.dp)) })
+            if (content.isNotBlank()) Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.widthIn(max = 640.dp)) {
+                Text(content, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
             }
-        } else if (content.isNotEmpty()) MarkdownText(content, streaming = liveText != null)
+        } else {
+            if (content.isNotEmpty()) MarkdownText(content, streaming = liveText != null)
+            val pics = remember(m.id, m.content) { app.chat.images(m.id) }
+            pics.forEach { f ->
+                val bmp = remember(f) { android.graphics.BitmapFactory.decodeFile(f.path) }
+                if (bmp != null) Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    androidx.compose.foundation.Image(bmp.asImageBitmap(), "Picture made by ${AppBrand.NAME}", Modifier.widthIn(max = 520.dp).clip(RoundedCornerShape(12.dp)),
+                        contentScale = androidx.compose.ui.layout.ContentScale.FillWidth)
+                    TextButton({ SvgRender.shareFile(ctx, f, "image/png") }) { Icon(Icons.Outlined.Share, null, Modifier.size(16.dp)); Text("  Share picture") }
+                }
+            }
+        }
         m.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
         if (!isUser && m.location != null && liveText == null) {
             val loc = runCatching { ProcessingLocation.valueOf(m.location) }.getOrDefault(ProcessingLocation.Local)
@@ -476,28 +574,115 @@ private fun MessageItem(app: KilnApp, c: ConversationEntity, m: MessageEntity, t
             )
             LocationBadge(loc, parts.joinToString(" · "))
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { clipboard.setText(AnnotatedString(m.content)) }) { Icon(Icons.Outlined.ContentCopy, "Copy message", Modifier.size(18.dp)) }
+        if (liveText == null) Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = { clipboard.setText(AnnotatedString(m.content)) }) { Icon(Icons.Outlined.ContentCopy, "Copy", Modifier.size(18.dp)) }
             if (isUser && !busy) IconButton(onClick = { onEdit(m) }) { Icon(Icons.Outlined.Edit, "Edit and resend", Modifier.size(18.dp)) }
-            if (!isUser && !busy) IconButton(onClick = { app.chat.regenerate(c.id, m.id) }) { Icon(Icons.Outlined.Refresh, "Regenerate", Modifier.size(18.dp)) }
-            if (!isUser && liveText == null) {
+            if (!isUser && m.content.isNotBlank()) {
+                IconButton(onClick = { if (speaking) app.speech.stop() else app.speech.speak(m.content) }) { Icon(if (speaking) Icons.Outlined.Stop else Icons.AutoMirrored.Outlined.VolumeUp, "Read aloud", Modifier.size(18.dp)) }
+                IconButton(onClick = { onExport(m) }) { Icon(Icons.Outlined.IosShare, "Save or share as PDF, Word, Excel…", Modifier.size(18.dp)) }
+            }
+            if (!isUser && !busy) IconButton(onClick = { app.chat.regenerate(c.id, m.id) }) { Icon(Icons.Outlined.Refresh, "Try again", Modifier.size(18.dp)) }
+            if (!isUser) {
                 val files = remember(m.content) { CodeFiles.unique(CodeFiles.extract(m.content)) }
                 val page = remember(m.content) { CodeFiles.previewHtml(files) }
                 if (page != null) TextButton(onClick = { onPreview(page) }) { Icon(Icons.Outlined.PlayArrow, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Preview") }
-                if (files.isNotEmpty()) TextButton(onClick = { onSaveFiles(files) }) {
+                if (files.isNotEmpty() && files.none { it.path.endsWith(".svg") && files.size == 1 }) TextButton(onClick = { onSaveFiles(files) }) {
                     Icon(Icons.Outlined.FolderZip, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp))
                     Text(if (files.size == 1) "Save file" else "Save ${files.size} files")
                 }
             }
             if (siblings.size > 1) {
-                IconButton(enabled = idx > 0 && !busy, onClick = { scope.launch { app.chat.switchBranch(c.id, siblings[idx - 1].id) } }) { Icon(Icons.Outlined.ChevronLeft, "Previous branch") }
+                IconButton(enabled = idx > 0 && !busy, onClick = { scope.launch { app.chat.switchBranch(c.id, siblings[idx - 1].id) } }) { Icon(Icons.Outlined.ChevronLeft, "Previous version") }
                 Text("${idx + 1}/${siblings.size}", style = MaterialTheme.typography.labelMedium)
-                IconButton(enabled = idx < siblings.size - 1 && !busy, onClick = { scope.launch { app.chat.switchBranch(c.id, siblings[idx + 1].id) } }) { Icon(Icons.Outlined.ChevronRight, "Next branch") }
+                IconButton(enabled = idx < siblings.size - 1 && !busy, onClick = { scope.launch { app.chat.switchBranch(c.id, siblings[idx + 1].id) } }) { Icon(Icons.Outlined.ChevronRight, "Next version") }
             }
         }
     }
 }
 
+private enum class Suggestion(val title: String, val hint: String) {
+    Picture("Make a picture", "Draw a logo, a scene, anything"),
+    Document("Read a document", "PDF, Word, Excel, PowerPoint"),
+    Spreadsheet("Make a spreadsheet", "Then save it as Excel"),
+    Photo("Look at a photo", "Ask about what's in it"),
+    Video("Explain a video", "Pick a short clip"),
+    Website("Build a website", "Preview it, save it as a .zip"),
+}
+
+private val suggestionIcons = mapOf(
+    Suggestion.Picture to Icons.Outlined.Brush, Suggestion.Document to Icons.Outlined.Description, Suggestion.Spreadsheet to Icons.Outlined.TableChart,
+    Suggestion.Photo to Icons.Outlined.Image, Suggestion.Video to Icons.Outlined.Movie, Suggestion.Website to Icons.Outlined.Language,
+)
+
+/** The empty chat: who Kiln is, and a few things to try. */
+@Composable
+private fun Welcome(hasModel: Boolean, onPick: (Suggestion) -> Unit) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+        Surface(shape = androidx.compose.foundation.shape.CircleShape, color = MaterialTheme.colorScheme.primary, modifier = Modifier.size(64.dp)) {
+            Box(contentAlignment = Alignment.Center) { Text(AppBrand.NAME.take(1), style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onPrimary) }
+        }
+        Spacer(Modifier.height(16.dp))
+        Text("Hi, I'm ${AppBrand.NAME}", style = MaterialTheme.typography.headlineMedium)
+        Text("Developed by ${AppBrand.DEVELOPER}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(24.dp))
+        if (!hasModel) Text("Choose a model at the top to begin. Open “Get models” in the menu to download one.", style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(bottom = 16.dp))
+        Suggestion.entries.chunked(2).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(bottom = 12.dp)) {
+                row.forEach { sug ->
+                    Surface(onClick = { onPick(sug) }, shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.width(200.dp)) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Icon(suggestionIcons.getValue(sug), null, tint = MaterialTheme.colorScheme.primary)
+                            Text(sug.title, style = MaterialTheme.typography.titleSmall)
+                            Text(sug.hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Pick a format for one reply, then save it to the device or send it with the share sheet. */
+@Composable
+private fun ExportDialog(app: KilnApp, title: String, markdown: String, onDismiss: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val formats = remember(markdown) { MessageExport.available(markdown) }
+    var format by remember { mutableStateOf(formats.first()) }
+    var status by remember { mutableStateOf<String?>(null) }
+    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { uri: Uri? ->
+        if (uri != null) scope.launch {
+            status = runCatching { withContext(Dispatchers.IO) { ctx.contentResolver.openOutputStream(uri)!!.use { MessageExport.write(format, markdown, it) } } }
+                .fold({ "Saved." }, { "Could not save: ${it.message}" })
+        }
+    }
+    AlertDialog(onDismissRequest = onDismiss, title = { Text("Save or share this answer") }, text = {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            formats.forEach { f ->
+                Row(Modifier.fillMaxWidth().clickable { format = f }.padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    androidx.compose.material3.RadioButton(format == f, { format = f }); Text(f.label)
+                }
+            }
+            status?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 8.dp)) }
+        }
+    }, confirmButton = {
+        Row {
+            TextButton({ save.launch(MessageExport.fileName(title, format)) }) { Text("Save to device") }
+            TextButton({
+                scope.launch {
+                    status = runCatching {
+                        val f = withContext(Dispatchers.IO) {
+                            java.io.File(java.io.File(ctx.filesDir, "media").apply { mkdirs() }, MessageExport.fileName(title, format)).also { out -> out.outputStream().use { MessageExport.write(format, markdown, it) } }
+                        }
+                        SvgRender.shareFile(ctx, f, format.mime); null
+                    }.getOrElse { "Could not share: ${it.message}" }
+                }
+            }) { Text("Share") }
+        }
+    }, dismissButton = { TextButton(onDismiss) { Text("Close") } })
+}
 
 /** Says up front when the chosen model cannot take images, instead of failing after Send. */
 private fun visionNote(app: KilnApp, t: Target?): String? = when {

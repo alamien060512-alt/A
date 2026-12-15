@@ -15,8 +15,8 @@ build manager. Image generation goes through a LAN or cloud server only, and vid
 ```bash
 git clone --recursive <repo>        # llama.cpp is a submodule (third_party/llama.cpp)
 cd studio-app
-./gradlew :core:test                # 44 pure-Kotlin tests; needs only a JDK 17+
-./gradlew :app:testDebugUnitTest    # 19 Robolectric tests (chat, agent, media, MCP, builds, automation)
+./gradlew :core:test                # 56 pure-Kotlin tests; needs only a JDK 17+
+./gradlew :app:testDebugUnitTest    # 25 Robolectric tests (chat, agent, media, MCP, builds, automation)
 ./gradlew :app:assembleDebug        # needs Android SDK 35, NDK 27.2.12479018, CMake 3.31.6 (GPU/NPU: see docs/BUILDING.md)
 ./gradlew :app:assembleRelease      # minified; uses keystore.properties if present, else the debug key
 llama/hosttest/run.sh               # builds llama.cpp + the JNI bridge for your PC and runs 24 checks with real models

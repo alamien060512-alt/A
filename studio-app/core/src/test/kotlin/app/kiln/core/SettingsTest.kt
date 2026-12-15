@@ -53,7 +53,7 @@ class SettingsTest {
         assertEquals("system", snap[Settings.theme])
         assertEquals(100, snap[Settings.textScale])
         assertEquals(false, snap[Settings.reduceMotion])
-        assertEquals("home", snap[Settings.startDestination])
+        assertEquals("chat", snap[Settings.startDestination])
     }
 
     @Test fun `int range validation respects bounds and step`() {

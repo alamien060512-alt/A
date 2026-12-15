@@ -295,8 +295,8 @@ private fun ImageTab(app: KilnApp) {
 private fun ImageGeneration(app: KilnApp, targets: List<ModelTarget>) {
     val scope = rememberCoroutineScope()
     val providers = targets.filter { it.location != ProcessingLocation.Local }
-    var target by remember { mutableStateOf<ModelTarget?>(null) }
-    val effective = target ?: providers.firstOrNull()
+    val saved by app.media.imageProvider.collectAsState()
+    val effective = providers.firstOrNull { it.ref == saved } ?: providers.firstOrNull()
     var prompt by rememberSaveable { mutableStateOf("") }
     var size by rememberSaveable { mutableStateOf("1024x1024") }
     var busy by remember { mutableStateOf(false) }
@@ -309,7 +309,9 @@ private fun ImageGeneration(app: KilnApp, targets: List<ModelTarget>) {
             "(for example a LocalAI, ComfyUI bridge or stable-diffusion.cpp server on your PC). The processing mode still applies.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (providers.isEmpty()) { EmptyNote("Add a provider in Settings › Providers to use this."); return@Panel }
-        TargetPicker(app, "Provider", providers, effective) { target = it }
+        TargetPicker(app, "Image maker", providers, effective) { app.media.imageProviderRef = it.ref }
+        Text(if (saved == effective?.ref && saved != null) "Chat's “Create picture” uses this provider." else "Pick it once and chat's “Create picture” will use it.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf("512x512", "1024x1024", "1024x1536", "1536x1024").forEach { s -> FilterChip(size == s, { size = s }, label = { Text(s) }) }
         }

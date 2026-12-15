@@ -2,7 +2,11 @@ package app.kiln
 
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
+import app.kiln.chat.MessageExport
 import app.kiln.core.chat.ProcessingLocation
+import app.kiln.core.docs.DocText
+import app.kiln.core.docs.DocumentText
+import app.kiln.ui.components.SvgRender
 import app.kiln.core.settings.Settings
 import app.kiln.inference.GatewayException
 import app.kiln.media.MediaCodecs
@@ -187,5 +191,52 @@ class MediaFlowTest {
         val r = MediaCodecs.resample(FloatArray(48_000) { 0.25f }, 48_000, 16_000)
         assertEquals(16_000, r.size)
         assertEquals(0.25f, r[8000], 1e-6f)
+    }
+
+    private suspend fun waitIdle(app: KilnApp, minRequests: Int) = withTimeout(15_000) {
+        while (requests.size < minRequests) kotlinx.coroutines.delay(20)
+        kotlinx.coroutines.delay(50)
+        while (app.chat.live.value != null) kotlinx.coroutines.delay(20)
+    }
+
+    @Test fun chatCarriesIdentityAndDocumentPassagesButStoresOnlyTheQuestion() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<KilnApp>()
+        val ref = setup(app)
+        val conv = app.chat.newConversation(ref)
+        val sheet = DocText("budget.xlsx", listOf(DocText.Section("sheet Q1", "Item\tCost\nRent\t1200\nFood\t340")))
+        app.chat.send(conv, "How much is the rent?", docs = listOf(sheet))
+        waitIdle(app, 1)
+        val msgs = JSONObject(requests.last().second).getJSONArray("messages")
+        val system = msgs.getJSONObject(0).getString("content")
+        assertTrue(system.contains("developed by imhungry1480") && system.contains("Your name is Kiln"))
+        val last = msgs.getJSONObject(msgs.length() - 1).getString("content")
+        assertTrue(last.contains("Rent\t1200") && last.contains("(budget.xlsx, sheet Q1)") && last.contains("How much is the rent?"))
+        // The saved message (what the user sees) is just the question; the document is kept beside it.
+        val user = app.chat.tree(conv).thread(app.db.chat().getConversation(conv)!!.activeLeafId).first { it.role == "user" }
+        assertEquals("How much is the rent?", user.content)
+        assertEquals(listOf("budget.xlsx"), app.chat.docs(user.id).map { it.title })
+    }
+
+    @Test fun createPictureUsesTheImageProviderOrFallsBackToDrawingSvg() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<KilnApp>()
+        val ref = setup(app)
+        // Image provider configured: the reply is a stored PNG, made through /images/generations.
+        app.media.imageProviderRef = ref
+        val conv = app.chat.newConversation(ref)
+        app.chat.send(conv, "a teal kiln at sunset", create = "image")
+        waitIdle(app, 1)
+        assertTrue(requests.last().first.endsWith("/images/generations"))
+        val reply = app.chat.tree(conv).thread(app.db.chat().getConversation(conv)!!.activeLeafId).last()
+        assertEquals("assistant", reply.role)
+        assertEquals("Here is your image.", reply.content)
+        assertTrue(app.chat.images(reply.id).single().readBytes().contentEquals(png))
+
+        // No provider: the model is asked to draw SVG instead.
+        app.media.imageProviderRef = null
+        val conv2 = app.chat.newConversation(ref)
+        app.chat.send(conv2, "a logo for a bakery", create = "draw")
+        waitIdle(app, 2)
+        val last = JSONObject(requests.last().second).getJSONArray("messages").let { it.getJSONObject(it.length() - 1).getString("content") }
+        assertTrue(last.contains("Draw this as one SVG") && last.contains("a logo for a bakery"))
     }
 }

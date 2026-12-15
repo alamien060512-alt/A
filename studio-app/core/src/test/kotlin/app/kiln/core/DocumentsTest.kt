@@ -70,4 +70,22 @@ class DocumentsTest {
         assertTrue(top.first().label == "page 2" && "reset button" in top.first().text)
         assertTrue("[${top.first().index + 1}] (page 2)" in Retrieval.prompt("manual", "q", top, false))
     }
+
+    @Test fun chatContextRanksAcrossDocumentsWithinBudget() {
+        val a = DocText("budget.xlsx", listOf(DocText.Section("sheet Q1", "rent\t1200\n" + "filler words here ".repeat(300))))
+        val b = DocText("notes.docx", listOf(DocText.Section("page 1", "The launch code is 42. " + "unrelated text ".repeat(300))))
+        val small = Retrieval.chatContext(listOf(DocText("x", listOf(DocText.Section("p", "tiny")))), "q", 5000)!!
+        assertTrue("tiny" in small && "attached these documents" in small)
+        val big = Retrieval.chatContext(listOf(a, b), "what is the launch code?", 1500)!!
+        assertTrue("launch code is 42" in big && "(notes.docx, page 1)" in big)
+        assertTrue(big.length < 2600)
+        kotlin.test.assertNull(Retrieval.chatContext(emptyList(), "q", 100))
+    }
+
+    @Test fun xlsxKeepsColumnPositionsOfBlankCells() {
+        val out = java.io.ByteArrayOutputStream()
+        app.kiln.core.export.XlsxWriter.write(listOf(app.kiln.core.export.Sheet("S", listOf(listOf("a", "", "c"), listOf("", "y")))), out)
+        val rows = DocumentText.extract("s.xlsx", out.toByteArray().inputStream()).sections.single().text.lines()
+        assertEquals("a\t\tc", rows[0]); assertEquals("\ty", rows[1])
+    }
 }

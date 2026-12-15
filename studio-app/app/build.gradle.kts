@@ -82,6 +82,7 @@ dependencies {
     implementation(libs.documentfile)
     implementation(libs.pdfbox)
     implementation(libs.work)
+    implementation(libs.androidsvg)
     testImplementation("androidx.work:work-testing:2.9.1")
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)

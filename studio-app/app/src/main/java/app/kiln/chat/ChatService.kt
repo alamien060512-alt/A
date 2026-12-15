@@ -2,6 +2,9 @@ package app.kiln.chat
 
 import android.app.ActivityManager
 import android.content.Context
+import app.kiln.core.AppBrand
+import app.kiln.core.docs.DocText
+import app.kiln.core.docs.Retrieval
 import app.kiln.core.chat.ContextWindow
 import app.kiln.core.chat.MessageTree
 import app.kiln.core.chat.ProcessingLocation
@@ -66,24 +69,70 @@ class ChatService(
     private var job: Job? = null
 
     suspend fun newConversation(modelRef: String?): String {
+        dao.emptyConversation()?.let { e ->
+            val now = System.currentTimeMillis()
+            dao.upsert(e.copy(updatedAt = now, modelRef = e.modelRef ?: modelRef))
+            return e.id
+        }
         val now = System.currentTimeMillis()
         val id = UUID.randomUUID().toString()
         dao.upsert(ConversationEntity(id = id, title = "New chat", createdAt = now, updatedAt = now, modelRef = modelRef))
         return id
     }
 
-    /** Images (JPEG) attached to user messages, stored beside the database as files/attachments/<message id>/n.jpg. */
-    val attachmentsDir = java.io.File(context.filesDir, "attachments")
-    fun images(messageId: String): List<java.io.File> =
-        java.io.File(attachmentsDir, messageId).listFiles { f -> f.name.endsWith(".jpg") }.orEmpty().sortedBy { it.name }
+    /** Set by KilnApp once the media service exists: makes an image with a provider and returns the PNG. */
+    var imageGenerator: (suspend (providerRef: String, prompt: String, size: String) -> java.io.File)? = null
+    /** The provider chosen for image generation, or null. */
+    var imageProviderRef: () -> String? = { null }
 
-    fun send(conversationId: String, text: String, images: List<ByteArray> = emptyList()) = launchTurn(conversationId) { conv, tree ->
+    /**
+     * Everything attached to a message lives in files/attachments/<message id>/:
+     * images (*.jpg, *.png), documents (doc-N.txt: "# title" then "@@ label" sections), a video
+     * note (video.txt) and the kind of creation requested (create.txt: "image" or "draw").
+     */
+    val attachmentsDir = java.io.File(context.filesDir, "attachments")
+    private fun dirOf(messageId: String) = java.io.File(attachmentsDir, messageId)
+
+    fun images(messageId: String): List<java.io.File> =
+        dirOf(messageId).listFiles { f -> f.name.endsWith(".jpg") || f.name.endsWith(".png") }.orEmpty().sortedBy { it.name }
+
+    fun docs(messageId: String): List<DocText> =
+        dirOf(messageId).listFiles { f -> f.name.startsWith("doc-") && f.name.endsWith(".txt") }.orEmpty().sortedBy { it.name }.mapNotNull { f ->
+            runCatching {
+                val lines = f.readText().lines()
+                val title = lines.first().removePrefix("# ")
+                val sections = ArrayList<DocText.Section>()
+                var label = "text"; val sb = StringBuilder()
+                fun flush() { if (sb.isNotBlank()) sections += DocText.Section(label, sb.toString().trim()); sb.clear() }
+                lines.drop(1).forEach { l -> if (l.startsWith("@@ ")) { flush(); label = l.removePrefix("@@ ") } else sb.append(l).append('\n') }
+                flush()
+                DocText(title, sections)
+            }.getOrNull()
+        }
+
+    fun videoNote(messageId: String): String? = java.io.File(dirOf(messageId), "video.txt").takeIf { it.exists() }?.readText()
+    fun createKind(messageId: String): String? = java.io.File(dirOf(messageId), "create.txt").takeIf { it.exists() }?.readText()?.trim()
+
+    private fun saveAttachments(id: String, images: List<ByteArray>, docs: List<DocText>, video: String?, create: String?) {
+        if (images.isEmpty() && docs.isEmpty() && video == null && create == null) return
+        val d = dirOf(id).apply { mkdirs() }
+        images.forEachIndexed { i, b -> java.io.File(d, "$i.jpg").writeBytes(b) }
+        docs.forEachIndexed { i, doc ->
+            java.io.File(d, "doc-$i.txt").writeText("# ${doc.title}\n" + doc.sections.joinToString("") { "@@ ${it.label}\n${it.text}\n" })
+        }
+        video?.let { java.io.File(d, "video.txt").writeText(it) }
+        create?.let { java.io.File(d, "create.txt").writeText(it) }
+    }
+
+    /**
+     * [create] is "image" (make a picture with the image provider) or "draw" (the model draws it as SVG).
+     * [video] describes an attached video whose frames are in [images].
+     */
+    fun send(conversationId: String, text: String, images: List<ByteArray> = emptyList(), docs: List<DocText> = emptyList(),
+             video: String? = null, create: String? = null) = launchTurn(conversationId) { conv, tree ->
         val parent = tree.thread(conv.activeLeafId).lastOrNull()
         val user = MessageEntity(UUID.randomUUID().toString(), conversationId, parent?.id, Role.User.wire, text.trim(), System.currentTimeMillis())
-        if (images.isNotEmpty()) withContext(Dispatchers.IO) {
-            val d = java.io.File(attachmentsDir, user.id).apply { mkdirs() }
-            images.forEachIndexed { i, b -> java.io.File(d, "$i.jpg").writeBytes(b) }
-        }
+        withContext(Dispatchers.IO) { saveAttachments(user.id, images, docs, video, create) }
         dao.upsert(user)
         val title = if (conv.title == "New chat") text.trim().lineSequence().first().take(48) else conv.title
         dao.upsert(conv.copy(title = title, activeLeafId = user.id, updatedAt = user.createdAt))
@@ -94,7 +143,9 @@ class ChatService(
     fun editAndResend(conversationId: String, messageId: String, newText: String) = launchTurn(conversationId) { conv, tree ->
         val old = tree.get(messageId) ?: throw ChatException("Message not found.")
         val user = MessageEntity(UUID.randomUUID().toString(), conversationId, old.parentId, Role.User.wire, newText.trim(), System.currentTimeMillis())
-        withContext(Dispatchers.IO) { images(old.id).forEach { it.copyTo(java.io.File(java.io.File(attachmentsDir, user.id), it.name), true) } }
+        withContext(Dispatchers.IO) {
+            dirOf(old.id).listFiles().orEmpty().forEach { it.copyTo(java.io.File(dirOf(user.id).apply { mkdirs() }, it.name), true) }
+        }
         dao.upsert(user)
         dao.upsert(conv.copy(activeLeafId = user.id, updatedAt = user.createdAt))
         user.id
@@ -131,7 +182,8 @@ class ChatService(
         val s = settings.value
         val conv = dao.getConversation(conversationId) ?: return
         val history = tree(conversationId).thread(parentUserId)
-        val system = conv.systemPrompt ?: s[Settings.systemPrompt]
+        // The identity is fixed: a chat's own system prompt can add to it but not replace it.
+        val system = AppBrand.IDENTITY + "\n" + (conv.systemPrompt ?: s[Settings.systemPrompt])
         val prompt = buildList {
             if (system.isNotBlank()) add(PromptMessage(Role.System, system))
             history.filter { it.error == null && it.role != Role.System.wire }.forEach {
@@ -139,6 +191,21 @@ class ChatService(
             }
         }
         val media = withContext(Dispatchers.IO) { images(parentUserId).map { it.readBytes() } }
+        val kind = createKind(parentUserId)
+        val userDocs = withContext(Dispatchers.IO) { history.filter { it.role == Role.User.wire }.flatMap { docs(it.id) } }
+        val videoNote = videoNote(parentUserId)
+        /** The last user message as the model should see it: video note, drawing request and document passages added. */
+        fun decorate(msgs: List<PromptMessage>, docBudget: Int): List<PromptMessage> {
+            val i = msgs.indexOfLast { it.role == Role.User }
+            if (i < 0) return msgs
+            val q = msgs[i].content
+            val parts = ArrayList<String>()
+            videoNote?.let { parts += it }
+            Retrieval.chatContext(userDocs, q, docBudget)?.let { parts += it }
+            parts += if (kind == "draw") "Draw this as one SVG image. Reply with one short sentence, then exactly one ```svg code block holding a complete <svg> " +
+                "(viewBox=\"0 0 512 512\", with width and height, nice colours, shapes and simple text, no scripts and no external links). Request: $q" else q
+            return msgs.toMutableList().also { it[i] = PromptMessage(Role.User, parts.joinToString("\n\n")) }
+        }
         val replyId = UUID.randomUUID().toString()
         val started = System.currentTimeMillis()
         val ref = conv.modelRef
@@ -150,6 +217,11 @@ class ChatService(
         suspend fun saveFinal(m: MessageEntity) = withContext(kotlinx.coroutines.NonCancellable) {
             dao.upsert(m)
             dao.getConversation(conversationId)?.let { dao.upsert(it.copy(activeLeafId = m.id, updatedAt = System.currentTimeMillis())) }
+        }
+
+        if (kind == "image") {
+            replyWithImage(conversationId, replyId, parentUserId, history.lastOrNull { it.role == Role.User.wire }?.content.orEmpty(), base, ::saveFinal)
+            return
         }
 
         val mode = ProcessingMode.of(s[Settings.processingMode])
@@ -189,7 +261,8 @@ class ChatService(
                     _live.value = LiveReply(conversationId, replyId, "", location, "Loading image encoder…")
                     inference.ensureProjector(model, models.projectorFor(model), image = true, audio = false)
                 }
-                val fit = ContextWindow.fit(prompt, budget) { inferenceCount(it) }
+                val docBudget = ((loaded.context - maxTokens.coerceAtMost(loaded.context / 2)) / 2 * 3).coerceIn(1500, 14_000)
+                val fit = ContextWindow.fit(decorate(prompt, docBudget), budget) { inferenceCount(it) }
                 if (!fit.fits) throw ChatException("This message is too long for the model's ${loaded.context}-token context. Raise the context length in Settings › Models or shorten it.")
                 val sampling = SamplingParams(
                     temperature = s[Settings.temperature] / 100f, topP = s[Settings.topP] / 100f, topK = s[Settings.topK],
@@ -222,10 +295,11 @@ class ChatService(
                 if (!provider.enabled) throw ChatException("${provider.name} is disabled in Settings › Network.")
                 providers.limitReason(provider)?.let { throw ChatException("${provider.name}: $it Requests are paused until tomorrow or until you raise the limit.") }
                 base = base.copy(modelLabel = "${provider.name} · ${provider.model}")
+                val sent = decorate(prompt, 24_000)
                 progress("Waiting for ${provider.name} (${location.label})…")
                 val t0 = System.currentTimeMillis()
                 var done: RemoteEvent.Done? = null
-                providers.client.streamChat(provider.baseUrl, providers.key(provider.id), provider.model, prompt, RemoteSampling(
+                providers.client.streamChat(provider.baseUrl, providers.key(provider.id), provider.model, sent, RemoteSampling(
                     temperature = s[Settings.temperature] / 100f, topP = s[Settings.topP] / 100f, maxTokens = s[Settings.maxTokens].toInt(),
                     seed = s[Settings.seed].takeIf { it >= 0 },
                     stop = s[Settings.stopSequences].split(',').map { it.trim() }.filter { it.isNotEmpty() },
@@ -237,7 +311,7 @@ class ChatService(
                 }
                 val d = done
                 val estimated = d?.promptTokens == null || d.completionTokens == null
-                val pt = d?.promptTokens ?: prompt.sumOf { ProviderRules.estimateTokens(it.content) }
+                val pt = d?.promptTokens ?: sent.sumOf { ProviderRules.estimateTokens(it.content) }
                 val ct = d?.completionTokens ?: ProviderRules.estimateTokens(text.toString())
                 providers.record(provider.id, pt, ct, estimated)
                 val secs = (System.currentTimeMillis() - t0) / 1000.0
@@ -254,6 +328,30 @@ class ChatService(
             inference.touch()
             _live.value = null
         }
+    }
+
+    /** Makes a picture with the image provider and stores it as the reply's attachment. */
+    private suspend fun replyWithImage(conversationId: String, replyId: String, parentUserId: String, prompt: String, base: MessageEntity,
+                                      saveFinal: suspend (MessageEntity) -> Unit) {
+        val ref = imageProviderRef()
+        val provider = ref?.let { providers.get(it.removePrefix("provider:")) }
+        val gen = imageGenerator
+        if (provider == null || gen == null) {
+            saveFinal(base.copy(error = "No image maker is set up. In Studio › Image, choose a LAN or cloud provider that can create images. " +
+                "(Without one, switch the chat's Create mode to Draw and the model will draw an SVG picture instead.)"))
+            return
+        }
+        val loc = providers.location(provider)
+        _live.value = LiveReply(conversationId, replyId, "", loc, "Creating image with ${provider.name} (${loc.label})…")
+        try {
+            val file = gen(ref, prompt, "1024x1024")
+            withContext(Dispatchers.IO) { file.copyTo(java.io.File(dirOf(replyId).apply { mkdirs() }, "0.png"), true) }
+            saveFinal(base.copy(content = "Here is your image.", location = loc.name, modelLabel = "${provider.name} · ${provider.model}", finishReason = "stop"))
+        } catch (e: CancellationException) {
+            saveFinal(base.copy(content = "", location = loc.name, finishReason = "stopped"))
+        } catch (e: Exception) {
+            saveFinal(base.copy(location = loc.name, error = e.message ?: e.javaClass.simpleName))
+        } finally { _live.value = null }
     }
 
     private suspend fun inferenceCount(m: List<PromptMessage>) = inference.engine.countPromptTokens(m)
