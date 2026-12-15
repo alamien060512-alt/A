@@ -37,7 +37,7 @@ Nothing has been run on the Xiaomi Pad 8 by the developer yet; GPU/NPU accelerat
 | Providers | Keystore-encrypted API keys | Implemented | Needs a device to verify |
 | Providers | Daily request/token limits and usage | Tested | Limit rules unit-tested |
 | Chat | Messages kept when a conversation is updated | Tested | Fix: REPLACE had cascaded deletes |
-| Chat | Chat-first UI: opens on a new chat, chats and tools in a sidebar, no home screen | Tested | Wide and narrow screenshot tests; not yet run on a device |
+| Chat | Chat-first UI: opens on a new chat, chats and tools in a sidebar, no home screen | Tested | Wide and narrow screenshot tests; UI not yet run on a device |
 | Chat | Fixed identity: Kiln, developed by imhungry1480 | Tested | Added to every chat's system prompt; shown on the welcome page and in Settings |
 | Chat | Attach PDF, Word, Excel, PowerPoint, OpenDocument, text; long files searched by passage | Tested | Passages with citations; scanned PDFs go to a vision model as pictures |
 | Chat | Attach video (frames to a vision model) | Implemented | 6 frames, no sound; needs a device |

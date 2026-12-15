@@ -39,7 +39,7 @@ object FeatureMatrix {
         Feature("Providers", "Keystore-encrypted API keys", FeatureStatus.Implemented, "Needs a device to verify"),
         Feature("Providers", "Daily request/token limits and usage", FeatureStatus.Tested, "Limit rules unit-tested"),
         Feature("Chat", "Messages kept when a conversation is updated", FeatureStatus.Tested, "Fix: REPLACE had cascaded deletes"),
-        Feature("Chat", "Chat-first UI: opens on a new chat, chats and tools in a sidebar, no home screen", FeatureStatus.Tested, "Wide and narrow screenshot tests; not yet run on a device"),
+        Feature("Chat", "Chat-first UI: opens on a new chat, chats and tools in a sidebar, no home screen", FeatureStatus.Tested, "Wide and narrow screenshot tests; UI not yet run on a device"),
         Feature("Chat", "Fixed identity: Kiln, developed by imhungry1480", FeatureStatus.Tested, "Added to every chat's system prompt; shown on the welcome page and in Settings"),
         Feature("Chat", "Attach PDF, Word, Excel, PowerPoint, OpenDocument, text; long files searched by passage", FeatureStatus.Tested, "Passages with citations; scanned PDFs go to a vision model as pictures"),
         Feature("Chat", "Attach video (frames to a vision model)", FeatureStatus.Implemented, "6 frames, no sound; needs a device"),
