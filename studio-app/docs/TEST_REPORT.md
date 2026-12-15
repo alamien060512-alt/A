@@ -4,8 +4,8 @@ All of these ran in the cloud build container (x86_64 Linux, JDK 21). **No test 
 
 | Suite | Command | Result |
 |---|---|---|
-| Core (pure Kotlin) | `./gradlew :core:test` | 73 passed, 0 failed |
-| App JVM tests (Robolectric) | `./gradlew :app:testDebugUnitTest` | 33 passed, 0 failed |
+| Core (pure Kotlin) | `./gradlew :core:test` | 72 passed, 0 failed |
+| App JVM tests (Robolectric) | `./gradlew :app:testDebugUnitTest` | 34 passed, 0 failed |
 | Native bridge (host build, real models) | `llama/hosttest/run.sh` | 35 checks passed, including vision |
 | Release APK (R8) | `./gradlew :app:assembleRelease` | builds; contains the CPU variants, `libggml-opencl.so`, `libggml-hexagon.so` and the HTP skels v73–v85 |
 
