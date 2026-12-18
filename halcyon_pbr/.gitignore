@@ -1,0 +1,6 @@
+# Produced by build_pack.py
+dist/
+pack/biomes/
+pack/pack_icon.png
+pack/textures/blocks/*.png
+pack/textures/blocks/*.tga

@@ -1,0 +1,45 @@
+{
+  "format_version": "1.21.120",
+  "minecraft:local_light_settings": {
+    "minecraft:torch": {
+      "light_color": "#FFB56B",
+      "light_type": "point_light"
+    },
+    "minecraft:lantern": {
+      "light_color": "#FFA24A",
+      "light_type": "point_light"
+    },
+    "minecraft:candle": {
+      "light_color": "#FFB56B",
+      "light_type": "point_light"
+    },
+    "minecraft:soul_torch": {
+      "light_color": "#5FE6FF",
+      "light_type": "point_light"
+    },
+    "minecraft:soul_lantern": {
+      "light_color": "#5FE6FF",
+      "light_type": "point_light"
+    },
+    "minecraft:campfire": {
+      "light_color": "#FFA24A",
+      "light_type": "static_light"
+    },
+    "minecraft:soul_campfire": {
+      "light_color": "#5FE6FF",
+      "light_type": "static_light"
+    },
+    "minecraft:lit_pumpkin": {
+      "light_color": "#FFA24A",
+      "light_type": "static_light"
+    },
+    "minecraft:glowstone": {
+      "light_color": "#FFD58A",
+      "light_type": "static_light"
+    },
+    "minecraft:sea_lantern": {
+      "light_color": "#D2F4FF",
+      "light_type": "static_light"
+    }
+  }
+}
