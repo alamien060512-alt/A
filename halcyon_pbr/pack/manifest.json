@@ -4,7 +4,7 @@
     "name": "Halcyon Pixel PBR",
     "description": "Stylized Vibrant Visuals PBR that keeps vanilla pixel art: warm sun, crisp moon, readable caves.",
     "uuid": "e8f5ecc6-abe6-47a0-a5d2-c5d2c9a24d87",
-    "version": [1, 0, 0],
+    "version": [1, 1, 0],
     "min_engine_version": [1, 21, 120]
   },
   "modules": [
@@ -12,7 +12,7 @@
       "description": "Halcyon Pixel PBR resources",
       "type": "resources",
       "uuid": "db4a4679-f2df-4005-88d2-fbf0d53b3c39",
-      "version": [1, 0, 0]
+      "version": [1, 1, 0]
     }
   ],
   "capabilities": [
