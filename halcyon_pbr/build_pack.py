@@ -76,7 +76,7 @@ def natural(rough_lo, rough_hi, depth):
 
 def foliage(sss):
     def f(r, g, b, a, l, m):
-        return 0, 0, 230 - l * 0.08, sss + (l - m) * 0.25, 128 + (l - m) * 0.3
+        return 0, 0, 230 - l * 0.08, sss + (l - m) * 0.25, 128 + (l - m) * 0.08  # near-flat: avoids leaf sparkle
     return f
 
 

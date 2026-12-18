@@ -27,9 +27,9 @@
           0.0
         ],
         "saturation": [
-          1.25,
-          1.25,
-          1.25
+          1.18,
+          1.18,
+          1.18
         ]
       },
       "shadows": {
@@ -41,8 +41,8 @@
           1.05
         ],
         "gain": [
-          0.95,
-          0.96,
+          1.0,
+          1.0,
           1.0
         ],
         "gamma": [
@@ -56,14 +56,14 @@
           0.0
         ],
         "saturation": [
-          1.1,
-          1.1,
-          1.1
+          1.05,
+          1.05,
+          1.05
         ]
       },
       "temperature": {
         "enabled": true,
-        "temperature": 6900,
+        "temperature": 7300,
         "type": "color_temperature"
       }
     },
