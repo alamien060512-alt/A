@@ -5,18 +5,18 @@
       "identifier": "halcyon:default_water"
     },
     "particle_concentrations": {
-      "cdom": 0.15,
-      "chlorophyll": 0.8,
-      "suspended_sediment": 0.3
+      "cdom": 0.05,
+      "chlorophyll": 1.0,
+      "suspended_sediment": 0.0
     },
     "waves": {
       "enabled": true,
-      "depth": 0.35,
+      "depth": 0.25,
       "direction_increment": 80.0,
       "frequency": 1.0,
       "frequency_scaling": 1.2,
       "mix": 0.2,
-      "octaves": 12,
+      "octaves": 16,
       "pull": 0.3,
       "sampleWidth": 0.5,
       "shape": 1.4,
@@ -26,7 +26,7 @@
     "caustics": {
       "enabled": true,
       "frame_length": 0.08,
-      "power": 1,
+      "power": 2,
       "scale": 0.45
     }
   }

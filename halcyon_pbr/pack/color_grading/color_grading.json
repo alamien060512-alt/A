@@ -6,38 +6,69 @@
     },
     "color_grading": {
       "midtones": {
-        "contrast": [1.1, 1.1, 1.1],
-        "gain": [1.0, 1.0, 1.0],
-        "gamma": [2.2, 2.2, 2.2],
-        "offset": [0.0, 0.0, 0.0],
-        "saturation": [1.15, 1.15, 1.15]
-      },
-      "highlights": {
-        "enabled": true,
-        "highlightsMin": 2.0,
-        "contrast": [1.0, 1.0, 1.0],
-        "gain": [0.92, 0.92, 0.92],
-        "gamma": [2.2, 2.2, 2.2],
-        "offset": [0.0, 0.0, 0.0],
-        "saturation": [1.0, 1.0, 1.0]
+        "contrast": [
+          1.12,
+          1.12,
+          1.12
+        ],
+        "gain": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "gamma": [
+          2.2,
+          2.2,
+          2.2
+        ],
+        "offset": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "saturation": [
+          1.25,
+          1.25,
+          1.25
+        ]
       },
       "shadows": {
         "enabled": true,
         "shadowsMax": 0.4,
-        "contrast": [1.0, 1.0, 1.0],
-        "gain": [1.0, 1.0, 1.0],
-        "gamma": [2.2, 2.2, 2.2],
-        "offset": [0.02, 0.02, 0.03],
-        "saturation": [1.08, 1.08, 1.08]
+        "contrast": [
+          1.05,
+          1.05,
+          1.05
+        ],
+        "gain": [
+          0.95,
+          0.96,
+          1.0
+        ],
+        "gamma": [
+          2.2,
+          2.2,
+          2.2
+        ],
+        "offset": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "saturation": [
+          1.1,
+          1.1,
+          1.1
+        ]
       },
       "temperature": {
         "enabled": true,
-        "temperature": 6800,
+        "temperature": 6900,
         "type": "color_temperature"
       }
     },
     "tone_mapping": {
-      "operator": "reinhard_luminance"
+      "operator": "aces"
     }
   }
 }
