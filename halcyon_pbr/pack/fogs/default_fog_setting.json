@@ -51,9 +51,9 @@
     "volumetric": {
       "density": {
         "air": {
-          "max_density": 0.003,
-          "zero_density_height": 120.0,
-          "max_density_height": 62.0
+          "max_density": 0.0012,
+          "zero_density_height": 100.0,
+          "max_density_height": 63.0
         },
         "water": {
           "max_density": 0.08,
@@ -63,9 +63,9 @@
       "media_coefficients": {
         "air": {
           "scattering": [
-            0.012,
-            0.012,
-            0.012
+            0.006,
+            0.006,
+            0.006
           ],
           "absorption": [
             0.0,

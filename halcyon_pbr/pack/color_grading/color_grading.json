@@ -65,6 +65,35 @@
         "enabled": true,
         "temperature": 6500,
         "type": "color_temperature"
+      },
+      "highlights": {
+        "enabled": true,
+        "highlightsMin": 1.5,
+        "contrast": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "gain": [
+          0.88,
+          0.88,
+          0.88
+        ],
+        "gamma": [
+          2.2,
+          2.2,
+          2.2
+        ],
+        "offset": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "saturation": [
+          1.08,
+          1.08,
+          1.08
+        ]
       }
     },
     "tone_mapping": {
