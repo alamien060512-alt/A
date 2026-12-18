@@ -5,12 +5,12 @@
       "identifier": "halcyon:default_water"
     },
     "particle_concentrations": {
-      "cdom": 0.1,
-      "chlorophyll": 1.6,
+      "cdom": 0.0,
+      "chlorophyll": 0.3,
       "suspended_sediment": 0.0
     },
     "waves": {
-      "enabled": true,
+      "enabled": false,
       "depth": 0.15,
       "direction_increment": 80.0,
       "frequency": 0.8,

@@ -56,7 +56,7 @@
           "max_density_height": 62.0
         },
         "water": {
-          "max_density": 0.12,
+          "max_density": 0.08,
           "uniform": true
         }
       },

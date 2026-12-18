@@ -63,7 +63,7 @@
       },
       "temperature": {
         "enabled": true,
-        "temperature": 7300,
+        "temperature": 6500,
         "type": "color_temperature"
       }
     },
