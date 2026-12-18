@@ -26,6 +26,7 @@ HERE = Path(__file__).resolve().parent
 PACK = HERE / "pack"
 BLOCKS = PACK / "textures" / "blocks"
 NON_OVERWORLD = {"hell", "crimson_forest", "warped_forest", "soulsand_valley", "basalt_deltas", "the_end"}
+WATER_COLOR = "#6E99CC"  # (110, 153, 204)
 IDS = {
     "minecraft:atmosphere_identifier": ("atmosphere_identifier", "halcyon:default_atmospherics"),
     "minecraft:color_grading_identifier": ("color_grading_identifier", "halcyon:default_color_grading"),
@@ -175,6 +176,8 @@ def build_biomes(vanilla):
         comps = doc["minecraft:client_biome"]["components"]
         for comp, (field, ident) in IDS.items():
             comps[comp] = {field: ident}
+        # Complementary-style water colour, blended in via biome_water_color_contribution.
+        comps.setdefault("minecraft:water_appearance", {})["surface_color"] = WATER_COLOR
         (out_dir / f"{n}.client_biome.json").write_text(json.dumps(doc, indent=2) + "\n")
         count += 1
     print(f"  {count} overworld client_biome files point at halcyon:* settings")

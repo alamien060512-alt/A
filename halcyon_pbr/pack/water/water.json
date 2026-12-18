@@ -1,5 +1,5 @@
 {
-  "format_version": "1.21.120",
+  "format_version": "1.26.0",
   "minecraft:water_settings": {
     "description": {
       "identifier": "halcyon:default_water"
@@ -28,6 +28,7 @@
       "frame_length": 0.08,
       "power": 2,
       "scale": 0.45
-    }
+    },
+    "biome_water_color_contribution": 0.7
   }
 }
