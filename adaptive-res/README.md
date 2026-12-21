@@ -6,6 +6,19 @@ for **Fabric** and **NeoForge** (one shared `common` codebase, thin loader entry
 The 3D world is rendered at a lower resolution only when the GPU is the bottleneck; the HUD, chat,
 menus and screens are always drawn at native resolution. No OpenGL calls are used anywhere.
 
+## Installing
+
+Pick the jar matching your Minecraft version and loader and put it in `mods/`:
+
+| Minecraft | Fabric (needs Fabric API; Mod Menu optional) | NeoForge |
+|---|---|---|
+| 26.4.x | `adaptiveres-fabric-1.0.0+mc26.4.jar` | `adaptiveres-neoforge-1.0.0+mc26.4.jar` |
+| 26.3.x | `adaptiveres-fabric-1.0.0+mc26.3.jar` | `adaptiveres-neoforge-1.0.0+mc26.3.jar` |
+
+Then pick the Vulkan graphics backend in Minecraft's video settings, or launch with
+`--graphicsBackend vulkan`. Open the settings from the icon button in the pause menu, from Mod Menu,
+or from the NeoForge mod list.
+
 ## How it works
 
 ### 1. CPU vs GPU bottleneck check (`VkGpuTimer`, `FrameClock`, `ScaleController`)
@@ -65,11 +78,23 @@ differing `RenderPipeline` package, `Hud.extractRenderState` signature, the 26.4
 
 ## Testing done
 * Unit tests for the controller (drop / recovery / CPU-bound / hysteresis) and the config (`./gradlew test`).
-* In-game on Mesa lavapipe with `--graphicsBackend vulkan --vulkanValidation`, Fabric and NeoForge 26.4:
-  * Scaling 100 -> 70 % works, the HUD stays sharp, and the pause button and config screen work.
-  * Resizing the window while scaled works.
-  * The validation layer reports no errors.
-* 26.3 is build-verified on both loaders.
+* In-game on Mesa lavapipe (software Vulkan) with the Khronos validation layer on, all four builds:
+
+  | Build | How it was run |
+  |---|---|
+  | Fabric 26.4 | Gradle dev client |
+  | NeoForge 26.4 | Gradle dev client |
+  | Fabric 26.3 | released jar + Fabric API 0.170.0, launched as a normal install (loader 0.20.1) |
+  | NeoForge 26.3 | released jar, launched as a normal install (NeoForge 26.3.0.119) |
+
+  Each build checked:
+  * Scales down while GPU-bound (70 %, or 60 % with custom steps), with the HUD sharp.
+  * Pause-menu button, config screen, live step changes, Reset to Defaults, and JSON save.
+  * NeoForge mod list *Config* button.
+  * Window resize while scaled, and menu blur over the scaled world.
+  * Zero validation errors.
+* Not tested on real GPU hardware: on lavapipe GPU time barely changes with resolution, so the
+  real-world savings still need measuring.
 
 ## Limitations
 * Only active on the Vulkan backend. On OpenGL the mod does nothing (the overlay shows `inactive`).
