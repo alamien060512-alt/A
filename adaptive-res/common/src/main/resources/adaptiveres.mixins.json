@@ -1,0 +1,25 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "dev.adaptiveres.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "mixins": [],
+  "client": [
+    "FrontendGpuDeviceAccessor",
+    "FrontendRenderPassMixin",
+    "GameRendererMixin",
+    "MinecraftMixin",
+    "PauseScreenMixin",
+    "VulkanCommandEncoderInvoker",
+    "VulkanCommandEncoderMixin",
+    "VulkanDeviceMixin",
+    "VulkanRenderPassMixin"
+  ],
+  "server": [],
+  "injectors": {
+    "defaultRequire": 1
+  },
+  "overwrites": {
+    "requireAnnotations": true
+  }
+}

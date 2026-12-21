@@ -1,0 +1,64 @@
+plugins {
+    id 'multiloader-common'
+    id 'net.neoforged.moddev'
+}
+
+// Shared code lives in src/main; code that must differ between Minecraft versions
+// (moved classes, changed signatures, different vanilla shader names) lives in src/mc<version>.
+sourceSets.main {
+    java.srcDir("src/mc${mc_src}/java")
+    resources.srcDir("src/mc${mc_src}/resources")
+}
+
+neoForge {
+    neoFormVersion = neo_form_version
+}
+
+dependencies {
+    // Fabric and NeoForge both bundle Mixin and MixinExtras, so they are safe to use from common.
+    compileOnly('net.fabricmc:sponge-mixin:0.17.5+mixin.0.8.7')
+    compileOnly(annotationProcessor('io.github.llamalad7:mixinextras-common:0.5.5'))
+
+    testImplementation(platform('org.junit:junit-bom:5.13.4'))
+    testImplementation('org.junit.jupiter:junit-jupiter')
+    testRuntimeOnly('org.junit.platform:junit-platform-launcher')
+    testRuntimeOnly('com.google.code.gson:gson:2.13.1')
+}
+
+test {
+    useJUnitPlatform()
+}
+
+configurations {
+    commonJava {
+        canBeResolved = false
+        canBeConsumed = true
+    }
+    commonResources {
+        canBeResolved = false
+        canBeConsumed = true
+    }
+}
+
+artifacts {
+    sourceSets.main.java.sourceDirectories.files.each { dir -> if (dir.exists()) commonJava dir }
+    sourceSets.main.resources.sourceDirectories.files.each { dir -> if (dir.exists()) commonResources dir }
+}
+
+def loaderAttribute = Attribute.of('io.github.mcgradleconventions.loader', String)
+['apiElements', 'runtimeElements', 'sourcesElements'].each { variant ->
+    configurations.named(variant) {
+        attributes {
+            attribute(loaderAttribute, 'common')
+        }
+    }
+}
+sourceSets.configureEach {
+    [it.compileClasspathConfigurationName, it.runtimeClasspathConfigurationName].each { variant ->
+        configurations.named(variant) {
+            attributes {
+                attribute(loaderAttribute, 'common')
+            }
+        }
+    }
+}
