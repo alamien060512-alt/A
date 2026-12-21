@@ -1,3 +1,5 @@
+<p align="center"><img src="logo.png" width="160" alt="Adaptive Resolution logo"></p>
+
 # Adaptive Resolution
 
 Client-side dynamic resolution for Minecraft **26.3 / 26.4** on the built-in **Vulkan** backend,
@@ -12,8 +14,8 @@ Pick the jar matching your Minecraft version and loader and put it in `mods/`:
 
 | Minecraft | Fabric (needs Fabric API; Mod Menu optional) | NeoForge |
 |---|---|---|
-| 26.4.x | `adaptiveres-fabric-1.0.1+mc26.4.jar` | `adaptiveres-neoforge-1.0.1+mc26.4.jar` |
-| 26.3.x | `adaptiveres-fabric-1.0.1+mc26.3.jar` | `adaptiveres-neoforge-1.0.1+mc26.3.jar` |
+| 26.4.x | `adaptiveres-fabric-1.0.2+mc26.4.jar` | `adaptiveres-neoforge-1.0.2+mc26.4.jar` |
+| 26.3.x | `adaptiveres-fabric-1.0.2+mc26.3.jar` | `adaptiveres-neoforge-1.0.2+mc26.3.jar` |
 
 **Fabric users must also install [Fabric API](https://modrinth.com/mod/fabric-api)** for the same Minecraft
 version; without it Fabric refuses to start and names the missing mod.
